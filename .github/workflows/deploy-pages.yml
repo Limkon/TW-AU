@@ -25,9 +25,9 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf dist
-          mkdir -p dist/functions
-          cp index.html worker.js dist/
-          cp -R functions/api dist/functions/
+          mkdir -p dist
+          cp index.html dist/
+          npx --yes esbuild@0.25.0 worker.js --bundle --outfile=dist/_worker.js --format=esm --platform=browser --target=esnext
           cat > dist/_headers <<'EOF'
           /*
             X-Content-Type-Options: nosniff
