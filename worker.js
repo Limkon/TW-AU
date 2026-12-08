@@ -7,8 +7,20 @@ const constantEqual=(a,b)=>{let x=a.length^b.length;for(let i=0;i<Math.max(a.len
 const validUser = s => typeof s==='string' && /^[\p{L}\p{N}_.@-]{3,64}$/u.test(s);
 async function derive(password,salt){const key=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);return b64(await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations:310000,hash:'SHA-256'},key,256))}
 const userKey=u=>'user:'+u.toLowerCase();
-async function seal(env, value){const key=await crypto.subtle.importKey('raw',unb64(env.ENCRYPTION_KEY),'AES-GCM',false,['encrypt']);const iv=random(12),cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,enc.encode(JSON.stringify(value)));return {iv:b64(iv),data:b64(cipher)}}
-async function unseal(env, value){const key=await crypto.subtle.importKey('raw',unb64(env.ENCRYPTION_KEY),'AES-GCM',false,['decrypt']);const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(value.iv)},key,unb64(value.data));return JSON.parse(new TextDecoder().decode(raw))}
+let cachedEncryptionKey;
+async function encryptionKey(env){
+  if(env.ENCRYPTION_KEY)return unb64(env.ENCRYPTION_KEY);
+  if(cachedEncryptionKey)return cachedEncryptionKey;
+  const stored=await env.AUTH_KV.get('system:encryption-key');
+  if(stored){cachedEncryptionKey=unb64(stored);return cachedEncryptionKey;}
+  // Generated on first use and retained in KV. KV offers no atomic create, so deploy/setup should be single-writer.
+  const generated=random(32), encoded=b64(generated);
+  await env.AUTH_KV.put('system:encryption-key',encoded);
+  cachedEncryptionKey=generated;
+  return generated;
+}
+async function seal(env, value){const key=await crypto.subtle.importKey('raw',await encryptionKey(env),'AES-GCM',false,['encrypt']);const iv=random(12),cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,enc.encode(JSON.stringify(value)));return {iv:b64(iv),data:b64(cipher)}}
+async function unseal(env, value){const key=await crypto.subtle.importKey('raw',await encryptionKey(env),'AES-GCM',false,['decrypt']);const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(value.iv)},key,unb64(value.data));return JSON.parse(new TextDecoder().decode(raw))}
 function cookie(req){return (req.headers.get('Cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('sid='))?.slice(4)}
 async function session(req,env){const id=cookie(req);if(!id)return null;const s=await env.AUTH_KV.get('session:'+id,'json');if(!s||s.exp<Date.now()){if(s)await env.AUTH_KV.delete('session:'+id);return null}return s}
 const secureCookie=(id,max)=>`sid=${id}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${max}`;
