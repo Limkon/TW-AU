@@ -16,6 +16,12 @@
 
 本地开发可运行 `npx wrangler dev`，然后在 Wrangler 输出的本地 HTTPS/HTTP 地址打开页面。使用 `wrangler dev --remote` 可测试远程 KV。
 
+## 生成 Pages 部署包
+
+`.github/workflows/deploy-pages.yml` 会在推送到 `master` 或手动触发时组装 Pages 输出目录，并生成 `cloudflare-pages-package.zip`。工作流**只生成包，不会直接部署**，无需在 GitHub 配置 Cloudflare API 凭据。
+
+完成后到 GitHub 仓库 **Actions → Build Cloudflare Pages package → 对应运行记录 → Artifacts** 下载 `cloudflare-pages-deployment-...`。解压后可将 `cloudflare-pages-package.zip` 上传到 Cloudflare Pages，或使用目录版 `dist/` 通过 Wrangler 部署：`npx wrangler pages deploy dist --project-name <你的 Pages 项目名>`。Pages 项目仍需配置 KV binding `AUTH_KV` 和 secret `ENCRYPTION_KEY`（参考下文）。
+
 ## Cloudflare Pages
 
 本仓库的 `worker.js` 是 Workers 模块入口，使用 `wrangler.toml` 的 Workers Static Assets 配置可以一键部署到 Workers。若使用 Cloudflare Pages，仓库已包含 `functions/api/[[path]].js` 适配器：在 Pages 项目设置中将项目根目录设为构建输出目录（无需构建命令），配置 KV binding `AUTH_KV`，并添加 `ENCRYPTION_KEY` secret 与 `SESSION_DAYS` 环境变量。Pages 会自动部署 `functions/` 中的 Functions；`wrangler.toml` 的 Workers Static Assets 部署配置用于 Workers，不用于 Pages。
