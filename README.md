@@ -1,1 +1,29 @@
-# TW-AU
+# 本地验证器（Cloudflare 部署版）
+
+支持 Cloudflare Workers（静态资源由 Workers Static Assets 提供）和 Cloudflare Pages Functions 风格的 API。用户账户通过用户名和密码登录；每个用户的数据独立保存于 KV，验证器密钥使用 AES-GCM 加密后写入 KV。密码使用 PBKDF2-SHA-256 哈希保存，登录会话由 HttpOnly、Secure、SameSite=Strict Cookie 识别。
+
+## 部署到 Cloudflare Workers
+
+1. 安装 Node.js 与 Wrangler：`npm install -g wrangler`，运行 `wrangler login`。
+2. 在 Cloudflare 控制台或用 Wrangler 创建 KV namespace：`npx wrangler kv namespace create AUTH_KV`。
+3. 将命令输出的 namespace ID 填入 `wrangler.toml` 的 `id` 字段。
+4. 设置 AES 加密密钥。生成 32 字节随机密钥的 Base64URL 值：
+   ```sh
+   openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'
+   ```
+   然后执行 `npx wrangler secret put ENCRYPTION_KEY` 并粘贴生成值。密钥必须是有效的 Base64URL 字符串（解码后 32 字节）。**不要把密钥提交到 Git**；丢失密钥后，KV 中的账户密钥将无法解密。
+5. 部署：`npx wrangler deploy`。
+
+本地开发可运行 `npx wrangler dev`，然后在 Wrangler 输出的本地 HTTPS/HTTP 地址打开页面。使用 `wrangler dev --remote` 可测试远程 KV。
+
+## Cloudflare Pages
+
+本仓库的 `worker.js` 是 Workers 模块入口，使用 `wrangler.toml` 的 Workers Static Assets 配置可以一键部署到 Workers。若使用 Cloudflare Pages，仓库已包含 `functions/api/[[path]].js` 适配器：在 Pages 项目设置中将项目根目录设为构建输出目录（无需构建命令），配置 KV binding `AUTH_KV`，并添加 `ENCRYPTION_KEY` secret 与 `SESSION_DAYS` 环境变量。Pages 会自动部署 `functions/` 中的 Functions；`wrangler.toml` 的 Workers Static Assets 部署配置用于 Workers，不用于 Pages。
+
+## 身份与数据说明
+
+- 页面提供注册与登录；用户名需 3–64 位，密码至少 12 位。注册当前开放给任何访问站点的人，适合个人部署；如用于团队或公开服务，请先关闭公开注册，改为邀请/管理员创建账户，并配置 Cloudflare Turnstile、速率限制和审计。
+- 账户数据按用户名隔离。KV 中的验证器数据使用应用级 AES-GCM 密钥加密，但用户名、密码哈希、会话元数据仍由 KV 保存。部署者及持有 `ENCRYPTION_KEY` 的运维者仍可访问明文数据。
+- HTTPS 是必需的（会话 Cookie 设置 `Secure`）。生产环境只通过 Cloudflare HTTPS 域名访问。
+- 登录态默认为 7 天，可在 `wrangler.toml` 调整 `SESSION_DAYS`（最大 30 天）。更换或丢失加密密钥会使已有账户密文无法读取。
+- 此工具仅实现 TOTP（RFC 6238），不支持 HOTP。
