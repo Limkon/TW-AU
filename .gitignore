@@ -1,0 +1,6 @@
+node_modules/
+data/
+dist/
+.wrangler/
+cloudflare-pages-package.zip
+cloudflare-pages-upload.zip
