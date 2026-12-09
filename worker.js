@@ -19,7 +19,7 @@ const isPrivateWebDavTarget = hostname => {
  }
  return false;
 };
-function validWebDavUrl(value,env){try{const target=new URL(value),allowed=String(env.WEBDAV_ALLOWED_HOSTS||'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);return target.protocol==='https:'&&!target.username&&!target.password&&!target.hash&&!isPrivateWebDavTarget(target.hostname)&&allowed.includes(target.hostname.toLowerCase())?target:null}catch{return null}}
+function validWebDavUrl(value){try{const target=new URL(value);return target.protocol==='https:'&&!target.username&&!target.password&&!target.hash&&!isPrivateWebDavTarget(target.hostname)?target:null}catch{return null}}
 let cachedEncryptionKey;
 async function encryptionKey(env){
   if(env.ENCRYPTION_KEY)return unb64(env.ENCRYPTION_KEY);
@@ -76,7 +76,7 @@ async function route(req,env){const url=new URL(req.url),path=url.pathname,metho
   const s=await session(req,env);if(!s)return json({error:'登录已失效，请重新登录。'},401);
   let input;try{input=await req.json()}catch{return json({error:'请求内容不是有效 JSON。'},400)}
   if(typeof input.url!=='string'||typeof input.username!=='string'||typeof input.password!=='string')return json({error:'请填写 WebDAV 地址和凭据。'},400);
-  const target=validWebDavUrl(input.url,env);if(!target)return json({error:'WebDAV 地址未获允许：须为 HTTPS，并将其精确主机名加入 WEBDAV_ALLOWED_HOSTS；不支持 IP 字面地址或本机/私有网络主机。'},400);
+  const target=validWebDavUrl(input.url);if(!target)return json({error:'WebDAV 地址须为公网 HTTPS 主机，不能嵌入凭据或使用 IP 字面地址、本机/私有网络主机。'},400);
   const auth=btoa(String.fromCharCode(...new TextEncoder().encode(input.username+':'+input.password))),headers={authorization:'Basic '+auth};
   if(path==='/api/webdav/backup'){
    if(!input.blob||input.blob.format!=='tw-au-backup-v1'||typeof input.blob.data!=='string'||input.blob.data.length>500000)return json({error:'备份文件格式无效或过大。'},400);
@@ -94,7 +94,7 @@ async function route(req,env){const url=new URL(req.url),path=url.pathname,metho
   if(method==='PUT'){
    let settings;try{settings=await req.json()}catch{return json({error:'请求内容不是有效 JSON。'},400)}
    if(typeof settings.url!=='string'||typeof settings.username!=='string'||typeof settings.password!=='string'||typeof settings.backupPassword!=='string'||settings.url.length>2000||settings.username.length>300||settings.password.length>1000||settings.backupPassword.length<12||settings.backupPassword.length>256)return json({error:'WebDAV 配置无效。'},400);
-   if(!validWebDavUrl(settings.url,env))return json({error:'WebDAV 地址未获允许：须为 HTTPS，并将其精确主机名加入 WEBDAV_ALLOWED_HOSTS；不支持 IP 字面地址或本机/私有网络主机。'},400);
+   if(!validWebDavUrl(settings.url))return json({error:'WebDAV 地址须为公网 HTTPS 主机，不能嵌入凭据或使用 IP 字面地址、本机/私有网络主机。'},400);
    await env.AUTH_KV.put(key,JSON.stringify(await seal(env,settings)));return json({ok:true})
   }
   return json({error:'不支持的请求方法。'},405)

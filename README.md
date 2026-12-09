@@ -35,7 +35,7 @@ Pages 项目 **Settings → Functions → Bindings** 中绑定 KV namespace：�
 
 ## WebDAV 备份与恢复
 
-登录后打开 **备份/恢复**，输入 WebDAV 目录 HTTPS 地址（程序会在目录下使用 `authenticator-backup.json`）或以 `.json` 结尾的完整文件地址、WebDAV 用户名/密码，以及至少 12 位的备份加密密码。备份在浏览器用 PBKDF2-SHA-256 + AES-GCM 加密后再经 Worker 上传；恢复时先下载，再在浏览器解密。WebDAV 服务必须支持 HTTPS、Basic Auth、PUT 和 GET，目标目录需事先存在。为避免认证后的 Worker 成为内网请求代理，部署前必须设置 `WEBDAV_ALLOWED_HOSTS`，值为逗号分隔的精确可信主机名（例如 `dav.example.com,dav2.example.net`，不含协议、路径或通配符）；未配置时 WebDAV 请求默认拒绝。Pages 在 **Settings → Variables and Secrets** 配置该变量；Node 部署在 `/etc/tw-au.env` 配置后重启服务。IP 字面地址、本机名及常见私有网络域名始终拒绝；仅将 DNS 由你信任并控制的 WebDAV 主机加入白名单。
+登录后打开 **备份/恢复**，输入 WebDAV 目录 HTTPS 地址（程序会在目录下使用 `authenticator-backup.json`）或以 `.json` 结尾的完整文件地址、WebDAV 用户名/密码，以及至少 12 位的备份加密密码。备份在浏览器用 PBKDF2-SHA-256 + AES-GCM 加密后再经 Worker 上传；恢复时先下载，再在浏览器解密。WebDAV 服务必须支持 HTTPS、Basic Auth、PUT 和 GET，目标目录需事先存在。WebDAV URL 必须使用 HTTPS，不能在 URL 中嵌入凭据；IP 字面地址、本机名及常见私有网络域名会被拒绝。
 
 勾选“自动备份账户变更”并成功执行一次备份后，WebDAV 地址、用户名、WebDAV 密码和备份密码会用应用 AES-GCM 密钥加密保存到 KV 的 `webdav:<用户名>` 项。后续登录会自动读取，账户变更后自动备份；无需换设备后重新输入。可在备份面板删除保存的设置。加密密钥也在同一个 KV namespace，因此拥有 namespace 读取权限的运维人员可取得密钥并解密这些设置。备份密码遗失后无法恢复 WebDAV 备份；请妥善保管凭据并使用可信的 WebDAV 服务。
 
