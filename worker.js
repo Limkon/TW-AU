@@ -28,6 +28,7 @@ async function sessionToken(username,exp,env){const payload=b64(enc.encode(JSON.
 async function session(req,env){const token=cookie(req);if(!token)return null;try{const [payload,sig,...extra]=token.split('.');if(!payload||!sig||extra.length)return null;const key=await signingKey(env);if(!await crypto.subtle.verify('HMAC',key,unb64(sig),enc.encode(payload)))return null;const data=JSON.parse(new TextDecoder().decode(unb64(payload)));if(!validUser(data.username)||!Number.isFinite(data.exp)||data.exp<Date.now())return null;return data}catch{return null}}
 const secureCookie=(token,max)=>`sid=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${max}`;
 async function route(req,env){const url=new URL(req.url),path=url.pathname,method=req.method;
+ if(path==='/api/time'&&method==='GET')return json({now:Date.now()});
  if(path==='/api/health'&&method==='GET'){
   if(!env.AUTH_KV)return json({ok:false,worker:'ok',kv:'missing',code:'KV_BINDING_MISSING'},503);
   try{await env.AUTH_KV.get('system:health');return json({ok:true,worker:'ok',kv:'ok'})}
