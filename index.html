@@ -14,7 +14,7 @@
 <script>
 let accounts=[];let mode='manual';let authMode='login';let username='';
 const $=s=>document.querySelector(s);
-async function api(path,options={}){const r=await fetch('/api'+path,{...options,headers:{'content-type':'application/json',...(options.headers||{})}});const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||'请求失败');return data}
+async function api(path,options={}){const r=await fetch('/api'+path,{...options,headers:{'content-type':'application/json',...(options.headers||{})}});const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.code?`${data.error||'请求失败'} [${data.code}]`:data.error||'请求失败');return data}
 async function showApp(user){username=user;$('#authScreen').hidden=true;$('#logout').hidden=false;$('#list').innerHTML='<div class="empty">正在加载账户…</div>';try{accounts=(await api('/accounts')).accounts;render()}catch(e){toast(e.message)}}const escapeHtml=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));function toast(s){const el=$('#toast');el.textContent=s;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),2200)}
 async function save(){try{await api('/accounts',{method:'PUT',body:JSON.stringify({accounts})});render()}catch(e){toast(e.message||'保存失败')}}
 function base32(s){const clean=s.toUpperCase().replace(/[\s=-]/g,'');if(!/^[A-Z2-7]+$/.test(clean))throw Error('密钥格式不正确，请检查 Base32 字符');let bits='';for(const c of clean)bits+=('00000'+ 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2)).slice(-5);let out=[];for(let i=0;i+8<=bits.length;i+=8)out.push(parseInt(bits.slice(i,i+8),2));if(out.length<10)throw Error('密钥太短，请检查后重试');return new Uint8Array(out)}

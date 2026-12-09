@@ -32,10 +32,16 @@ async function route(req,env){const url=new URL(req.url),path=url.pathname,metho
  }
  if(path.startsWith('/api/')&&!env.AUTH_KV)return json({error:'KV binding AUTH_KV 未加载。请确认 Pages 绑定并重新部署。',code:'KV_BINDING_MISSING'},503);
  if(path==='/api/register'&&method==='POST'){
-  const {username,password}=await req.json();if(!validUser(username)||typeof password!=='string'||password.length<12||password.length>256)return json({error:'用户名至少 3 位；密码须为 12 至 256 个字符。'},400);
-  const key=userKey(username);if(await env.AUTH_KV.get(key))return json({error:'该用户名已注册。'},409);
-  const salt=random(16);await env.AUTH_KV.put(key,JSON.stringify({salt:b64(salt),hash:await derive(password,salt),created:Date.now()}));
-  return login(username,env);
+  let stage='request';
+  try{
+   const {username,password}=await req.json();
+   if(!validUser(username)||typeof password!=='string'||password.length<12||password.length>256)return json({error:'用户名至少 3 位；密码须为 12 至 256 个字符。'},400);
+   const key=userKey(username);stage='user_lookup';
+   if(await env.AUTH_KV.get(key))return json({error:'该用户名已注册。'},409);
+   stage='password_hash';const salt=random(16),hash=await derive(password,salt);
+   stage='user_save';await env.AUTH_KV.put(key,JSON.stringify({salt:b64(salt),hash,created:Date.now()}));
+   stage='session_create';return await login(username,env);
+  }catch(err){console.error('registration failed at '+stage,err);return json({error:'注册步骤失败，请将错误代码提供给维护者。',code:'REGISTER_'+stage.toUpperCase()},500)}
  }
  if(path==='/api/login'&&method==='POST'){
   const {username,password}=await req.json();if(typeof username!=='string'||typeof password!=='string')return json({error:'请输入用户名和密码。'},400);
