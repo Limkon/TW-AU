@@ -42,7 +42,6 @@ const env = {
   AUTH_KV: kv,
   SESSION_DAYS: process.env.SESSION_DAYS || '7',
   ALLOW_REGISTRATION: process.env.ALLOW_REGISTRATION || 'false',
-  WEBDAV_ALLOWED_HOSTS: process.env.WEBDAV_ALLOWED_HOSTS || '',
   ASSETS: {
     async fetch(request) {
       const url = new URL(request.url);
