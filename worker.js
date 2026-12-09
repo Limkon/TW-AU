@@ -5,7 +5,8 @@ const unb64 = s => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')), 
 const random = n => {const a=new Uint8Array(n);crypto.getRandomValues(a);return a};
 const constantEqual=(a,b)=>{let x=a.length^b.length;for(let i=0;i<Math.max(a.length,b.length);i++)x|=(a[i%a.length]||0)^(b[i%b.length]||0);return x===0};
 const validUser = s => typeof s==='string' && /^[\p{L}\p{N}_.@-]{3,64}$/u.test(s);
-async function derive(password,salt){const key=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);return b64(await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations:310000,hash:'SHA-256'},key,256))}
+const PASSWORD_HASH_ITERATIONS=100000;
+async function derive(password,salt,iterations=PASSWORD_HASH_ITERATIONS){const key=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);return b64(await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations,hash:'SHA-256'},key,256))}
 const userKey=u=>'user:'+u.toLowerCase();
 let cachedEncryptionKey;
 async function encryptionKey(env){
@@ -38,14 +39,14 @@ async function route(req,env){const url=new URL(req.url),path=url.pathname,metho
    if(!validUser(username)||typeof password!=='string'||password.length<12||password.length>256)return json({error:'用户名至少 3 位；密码须为 12 至 256 个字符。'},400);
    const key=userKey(username);stage='user_lookup';
    if(await env.AUTH_KV.get(key))return json({error:'该用户名已注册。'},409);
-   stage='password_hash';const salt=random(16),hash=await derive(password,salt);
-   stage='user_save';await env.AUTH_KV.put(key,JSON.stringify({salt:b64(salt),hash,created:Date.now()}));
+   stage='password_hash';const salt=random(16),iterations=PASSWORD_HASH_ITERATIONS,hash=await derive(password,salt,iterations);
+   stage='user_save';await env.AUTH_KV.put(key,JSON.stringify({salt:b64(salt),hash,iterations,created:Date.now()}));
    stage='session_create';return await login(username,env);
-  }catch(err){console.error('registration failed at '+stage,err);return json({error:'注册步骤失败，请将错误代码提供给维护者。',code:'REGISTER_'+stage.toUpperCase()},500)}
+  }catch(err){console.error('registration failed at '+stage,err);const detail=stage==='password_hash'&&err?.name?'_'+String(err.name).replace(/[^A-Za-z]/g,'').toUpperCase():'';return json({error:'注册步骤失败，请将错误代码提供给维护者。',code:'REGISTER_'+stage.toUpperCase()+detail},500)}
  }
  if(path==='/api/login'&&method==='POST'){
   const {username,password}=await req.json();if(typeof username!=='string'||typeof password!=='string')return json({error:'请输入用户名和密码。'},400);
-  const record=await env.AUTH_KV.get(userKey(username),'json');if(!record||!constantEqual(unb64(record.hash),unb64(await derive(password,unb64(record.salt)))))return json({error:'用户名或密码错误。'},401);
+  const record=await env.AUTH_KV.get(userKey(username),'json');if(!record||!constantEqual(unb64(record.hash),unb64(await derive(password,unb64(record.salt),record.iterations||310000))))return json({error:'用户名或密码错误。'},401);
   return login(username,env);
  }
  if(path==='/api/logout'&&method==='POST'){const id=cookie(req);if(id)await env.AUTH_KV.delete('session:'+id);return json({ok:true},200,{'set-cookie':secureCookie('',0)});}
