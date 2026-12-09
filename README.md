@@ -1,6 +1,6 @@
 # Cloudflare Pages TOTP Authenticator
 
-本项目是浏览器两步验证器，支持 TOTP（RFC 6238）、手动输入及浏览器二维码扫描，并将账户同步到 Cloudflare KV。Pages 控制台通过 Advanced Mode `_worker.js` 上传部署。
+本项目是浏览器两步验证器，支持 TOTP（RFC 6238）、手动输入及浏览器二维码扫描。账户通过同源 API 加密保存到部署配置的存储：Cloudflare Pages 使用 KV，普通 Node.js 部署使用服务器本地文件。Pages 控制台通过 Advanced Mode `_worker.js` 上传部署。
 
 ## 普通 Node.js 服务器部署
 
@@ -20,7 +20,7 @@ ALLOW_REGISTRATION=false PORT=3000 npm start
 
 默认监听 `0.0.0.0:3000`，在 `http://服务器:3000` 提供网页与 API。生产环境请配置 HTTPS 反向代理（会话 Cookie 使用 `Secure`），并确保代理正确转发请求。首次部署且没有用户时，登录页会直接提供首个账户设置，不需要开启注册；首个用户名和密码需输入，密码必须确认两次。后续注册默认关闭；需额外开放注册时设置 `ALLOW_REGISTRATION=true`。可通过 `PORT`、`HOST`、`DATA_DIR` 环境变量指定端口、监听地址和数据目录。
 
-Node 适配器用文件系统实现 KV：默认写入 `./data/kv/`，每个 KV 项以独立文件原子更新，可跨进程重启保留。请把该目录放在持久磁盘并纳入备份，限制系统用户权限；它包含密钥、用户资料和加密数据。建议只运行一个服务实例共享该目录；多实例/水平扩容时改用共享数据库或 Cloudflare KV。WebDAV 备份和浏览器功能与 Pages 版一致。
+Node 适配器使用文件系统实现存储接口：默认写入 `./data/kv/`，每个存储项以独立文件原子更新，可跨进程重启保留。请把该目录放在持久磁盘并纳入备份，限制系统用户权限；它包含密钥、用户资料和加密数据。建议只运行一个服务实例共享该目录；多实例/水平扩容时改用共享数据库或 Cloudflare KV。WebDAV 备份和浏览器功能与 Pages 版一致。
 
 ## Pages 拖放部署
 
@@ -37,7 +37,7 @@ Pages 项目 **Settings → Functions → Bindings** 中绑定 KV namespace：�
 
 登录后打开 **备份/恢复**，输入 WebDAV 目录 HTTPS 地址（程序会在目录下使用 `authenticator-backup.json`）或以 `.json` 结尾的完整文件地址、WebDAV 用户名/密码，以及至少 12 位的备份加密密码。备份在浏览器用 PBKDF2-SHA-256 + AES-GCM 加密后再经 Worker 上传；恢复时先下载，再在浏览器解密。WebDAV 服务必须支持 HTTPS、Basic Auth、PUT 和 GET，目标目录需事先存在。WebDAV URL 必须使用 HTTPS，不能在 URL 中嵌入凭据；IP 字面地址、本机名及常见私有网络域名会被拒绝。
 
-勾选“自动备份账户变更”并成功执行一次备份后，WebDAV 地址、用户名、WebDAV 密码和备份密码会用应用 AES-GCM 密钥加密保存到 KV 的 `webdav:<用户名>` 项。后续登录会自动读取，账户变更后自动备份；无需换设备后重新输入。可在备份面板删除保存的设置。加密密钥也在同一个 KV namespace，因此拥有 namespace 读取权限的运维人员可取得密钥并解密这些设置。备份密码遗失后无法恢复 WebDAV 备份；请妥善保管凭据并使用可信的 WebDAV 服务。
+勾选“自动备份账户变更”并成功执行一次备份后，WebDAV 地址、用户名、WebDAV 密码和备份密码会用应用 AES-GCM 密钥加密后保存到当前部署的应用存储中。Cloudflare Pages 部署将这些设置和密钥放在绑定的 KV namespace；Node.js 部署则写入本地数据目录。后续登录会自动读取，账户变更后自动备份；无需换浏览器重新输入。可在备份面板删除已保存的设置。拥有对应存储读取权限的运维人员也可取得应用密钥并解密这些设置。备份密码遗失后无法恢复 WebDAV 备份；请妥善保管凭据并使用可信的 WebDAV 服务。
 
 ## 页面防窥（非系统级防截屏）
 
@@ -45,4 +45,4 @@ Pages 项目 **Settings → Functions → Bindings** 中绑定 KV namespace：�
 
 ## 数据与安全
 
-账户数据按用户名隔离，在 KV 中使用 AES-GCM 加密；加密密钥自动随机生成并保存在同一 KV namespace。登录使用 HttpOnly、Secure、SameSite=Strict 签名 Cookie，不为每个会话创建 KV 项；登录错误按客户端 IP 限制为每 15 分钟最多 10 次，超限返回 HTTP 429。Cloudflare KV 的分布式计数在并发请求下属于尽力限速，不能替代边缘 WAF/速率规则。登录账户添加 TOTP 项后会同步写回 KV；删除单项或通过恢复备份移除已有账户，必须再次输入当前登录密码验证。TOTP 密钥属于敏感信息，建议备份并限制 KV namespace 的访问权限。
+账户数据按用户名隔离，并使用 AES-GCM 加密；密钥保存在同一部署存储中。Cloudflare Pages 使用绑定的 KV namespace，Node.js 使用 `DATA_DIR` 指定的本地目录。登录使用 HttpOnly、Secure、SameSite=Strict 签名 Cookie，不为每个会话单独存储服务端记录；登录错误按客户端 IP 限制为每 15 分钟最多 10 次，超限返回 HTTP 429。Cloudflare KV 的分布式计数在并发请求下属于尽力限速，不能替代边缘 WAF/速率规则。登录账户添加 TOTP 项后会同步写回部署存储；删除单项或通过恢复备份移除已有账户，必须再次输入当前登录密码验证。TOTP 密钥属于敏感信息，建议备份数据目录或限制 KV namespace 的访问权限。
