@@ -18,13 +18,16 @@ class FileKV {
     let value;
     try { value = await readFile(this.pathFor(key), 'utf8'); }
     catch (err) { if (err.code === 'ENOENT') return null; throw err; }
+    let parsed;try{parsed=JSON.parse(value)}catch{}
+    if(parsed?.__fileKvTtl===true){if(Date.now()>=parsed.expiresAt){await unlink(this.pathFor(key)).catch(()=>{});return null}value=parsed.value}
     return type === 'json' ? JSON.parse(value) : value;
   }
-  async put(key, value) {
+  async put(key, value, options = {}) {
     const path = this.pathFor(key);
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
     const temp = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;
-    await writeFile(temp, String(value), { encoding: 'utf8', mode: 0o600 });
+    const stored=options.expirationTtl?JSON.stringify({__fileKvTtl:true,expiresAt:Date.now()+options.expirationTtl*1000,value:String(value)}):String(value);
+    await writeFile(temp, stored, { encoding: 'utf8', mode: 0o600 });
     await rename(temp, path);
   }
   async delete(key) {
@@ -39,6 +42,7 @@ const env = {
   AUTH_KV: kv,
   SESSION_DAYS: process.env.SESSION_DAYS || '7',
   ALLOW_REGISTRATION: process.env.ALLOW_REGISTRATION || 'false',
+  WEBDAV_ALLOWED_HOSTS: process.env.WEBDAV_ALLOWED_HOSTS || '',
   ASSETS: {
     async fetch(request) {
       const url = new URL(request.url);
@@ -69,6 +73,8 @@ const server = createServer(async (incoming, outgoing) => {
       if (Array.isArray(value)) value.forEach(v => headers.append(name, v));
       else if (value !== undefined) headers.set(name, value);
     }
+    headers.set('x-auth-client-ip', incoming.socket.remoteAddress || 'unknown');
+    headers.set('cf-connecting-ip', incoming.socket.remoteAddress || 'unknown');
     const method = incoming.method || 'GET';
     const body = method === 'GET' || method === 'HEAD' ? undefined : await readRequestBody(incoming);
     const request = new Request(new URL(incoming.url || '/', 'http://localhost'), { method, headers, body });
