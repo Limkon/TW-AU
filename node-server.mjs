@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import worker from './worker.js';
@@ -34,6 +34,17 @@ class FileKV {
     const path = this.pathFor(key);
     try { await unlink(path); }
     catch (err) { if (err.code !== 'ENOENT') throw err; }
+  }
+  async list({ prefix = '', limit = 1000 } = {}) {
+    const files = await readdir(dataDir);
+    const keys = [];
+    for (const file of files) {
+      if (!file.endsWith('.json')) continue;
+      let name;try{name=Buffer.from(file.slice(0,-5),'base64url').toString('utf8')}catch{continue}
+      if (name.startsWith(prefix)) keys.push({ name });
+      if (keys.length >= limit) break;
+    }
+    return { keys, list_complete: true, cursor: undefined };
   }
 }
 

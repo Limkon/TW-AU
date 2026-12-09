@@ -18,7 +18,7 @@ curl -fsSL https://raw.githubusercontent.com/Limkon/TW-AU/master/install.sh | su
 ALLOW_REGISTRATION=false PORT=3000 npm start
 ```
 
-默认监听 `0.0.0.0:3000`，在 `http://服务器:3000` 提供网页与 API。生产环境请配置 HTTPS 反向代理（会话 Cookie 使用 `Secure`），并确保代理正确转发请求。注册默认关闭；首次建号时临时设 `ALLOW_REGISTRATION=true`，注册后改回 `false` 并重启。可通过 `PORT`、`HOST`、`DATA_DIR` 环境变量指定端口、监听地址和数据目录。
+默认监听 `0.0.0.0:3000`，在 `http://服务器:3000` 提供网页与 API。生产环境请配置 HTTPS 反向代理（会话 Cookie 使用 `Secure`），并确保代理正确转发请求。首次部署且没有用户时，登录页会直接提供首个账户设置，不需要开启注册；首个用户名和密码需输入，密码必须确认两次。后续注册默认关闭；需额外开放注册时设置 `ALLOW_REGISTRATION=true`。可通过 `PORT`、`HOST`、`DATA_DIR` 环境变量指定端口、监听地址和数据目录。
 
 Node 适配器用文件系统实现 KV：默认写入 `./data/kv/`，每个 KV 项以独立文件原子更新，可跨进程重启保留。请把该目录放在持久磁盘并纳入备份，限制系统用户权限；它包含密钥、用户资料和加密数据。建议只运行一个服务实例共享该目录；多实例/水平扩容时改用共享数据库或 Cloudflare KV。WebDAV 备份和浏览器功能与 Pages 版一致。
 
@@ -26,12 +26,12 @@ Node 适配器用文件系统实现 KV：默认写入 `./data/kv/`，每个 KV �
 
 GitHub Actions 工作流 `.github/workflows/deploy-pages.yml` 在推送到 `master` 或手动运行时生成包含 `index.html`、`_worker.js` 和 `_headers` 的 Artifact。下载并解压 `cloudflare-pages-package.zip`，把三个文件一起拖放到 Cloudflare Pages 的 **Upload assets**；不能只上传 HTML。
 
-Pages 项目 **Settings → Functions → Bindings** 中绑定 KV namespace：变量名 `AUTH_KV`。在 **Settings → Variables and Secrets** 配置 `ALLOW_REGISTRATION`（默认关闭）：
+Pages 项目 **Settings → Functions → Bindings** 中绑定 KV namespace：变量名 `AUTH_KV`。首次部署且检测到没有用户时，登录页会直接提供首个账户设置，不需修改变量；用户名和密码需输入，密码必须确认两次。完成初始设置后，在 **Settings → Variables and Secrets** 配置 `ALLOW_REGISTRATION`（默认关闭）：
 
 - `false`：禁止新用户注册，但已有账户仍可登录。
 - `true`：允许注册。建议只在创建初始账户时临时开启，注册后关闭并重新部署。
 
-未配置该变量时后端默认拒绝注册。Wrangler 部署配置中的默认值也是 `false`。
+初始账户创建后，未配置该变量时后端默认拒绝后续注册。Wrangler 部署配置中的默认值也是 `false`。
 
 ## WebDAV 备份与恢复
 
@@ -45,4 +45,4 @@ Pages 项目 **Settings → Functions → Bindings** 中绑定 KV namespace：�
 
 ## 数据与安全
 
-账户数据按用户名隔离，在 KV 中使用 AES-GCM 加密；加密密钥自动随机生成并保存在同一 KV namespace。登录使用 HttpOnly、Secure、SameSite=Strict 签名 Cookie，不为每个会话创建 KV 项；登录错误按客户端 IP 限制为每 15 分钟最多 10 次，超限返回 HTTP 429。Cloudflare KV 的分布式计数在并发请求下属于尽力限速，不能替代边缘 WAF/速率规则。登录账户添加/删除 TOTP 项后会同步写回 KV。TOTP 密钥属于敏感信息，建议备份并限制 KV namespace 的访问权限。
+账户数据按用户名隔离，在 KV 中使用 AES-GCM 加密；加密密钥自动随机生成并保存在同一 KV namespace。登录使用 HttpOnly、Secure、SameSite=Strict 签名 Cookie，不为每个会话创建 KV 项；登录错误按客户端 IP 限制为每 15 分钟最多 10 次，超限返回 HTTP 429。Cloudflare KV 的分布式计数在并发请求下属于尽力限速，不能替代边缘 WAF/速率规则。登录账户添加 TOTP 项后会同步写回 KV；删除单项或通过恢复备份移除已有账户，必须再次输入当前登录密码验证。TOTP 密钥属于敏感信息，建议备份并限制 KV namespace 的访问权限。
