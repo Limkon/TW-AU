@@ -65,7 +65,7 @@ async function route(req,env){const url=new URL(req.url),path=url.pathname,metho
   if(path==='/api/webdav/backup'){
    if(!input.blob||input.blob.format!=='tw-au-backup-v1'||typeof input.blob.data!=='string'||input.blob.data.length>500000)return json({error:'备份文件格式无效或过大。'},400);
    headers['content-type']='application/json';const response=await fetch(target.href,{method:'PUT',headers,body:JSON.stringify(input.blob),redirect:'manual'});
-   return response.ok?json({ok:true}):json({error:`WebDAV 上传失败（HTTP ${response.status}）。请检查地址、权限，并确认目标目录已存在。`},502);
+   return response.ok?json({ok:true}):json({error:`WebDAV 上传失败（HTTP ${response.status}）。409 通常表示父目录不存在或服务端拒绝 PUT；请检查地址和写入权限。`},502);
   }
   const response=await fetch(target.href,{method:'GET',headers,redirect:'manual'});if(!response.ok)return json({error:`WebDAV 下载失败（HTTP ${response.status}）。`},502);
   const length=Number(response.headers.get('content-length')||0);if(length>500000)return json({error:'备份文件过大。'},413);const text=await response.text();if(text.length>500000)return json({error:'备份文件过大。'},413);
