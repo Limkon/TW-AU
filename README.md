@@ -2,6 +2,26 @@
 
 本项目是浏览器两步验证器，支持 TOTP（RFC 6238）、手动输入及浏览器二维码扫描，并将账户同步到 Cloudflare KV。Pages 控制台通过 Advanced Mode `_worker.js` 上传部署。
 
+## 普通 Node.js 服务器部署
+
+项目提供 Linux/systemd 一键安装脚本。服务器需预先安装 Node.js 20+，以 root 执行：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Limkon/TW-AU/master/install.sh | sudo bash
+```
+
+脚本会下载当前 `master`、安装到 `/opt/tw-au`、创建专用系统用户、配置并启动 systemd 服务。重复执行可更新程序；已有 `/etc/tw-au.env` 配置不会被覆盖。生产环境仍需在前面配置 HTTPS 反向代理。
+
+也可以不用 systemd 手动运行。项目提供无额外依赖的 Node.js 适配器，复用同一套登录、TOTP、WebDAV 和 API 逻辑。要求 Node.js 20 或更高版本：
+
+```sh
+ALLOW_REGISTRATION=false PORT=3000 npm start
+```
+
+默认监听 `0.0.0.0:3000`，在 `http://服务器:3000` 提供网页与 API。生产环境请配置 HTTPS 反向代理（会话 Cookie 使用 `Secure`），并确保代理正确转发请求。注册默认关闭；首次建号时临时设 `ALLOW_REGISTRATION=true`，注册后改回 `false` 并重启。可通过 `PORT`、`HOST`、`DATA_DIR` 环境变量指定端口、监听地址和数据目录。
+
+Node 适配器用文件系统实现 KV：默认写入 `./data/kv/`，每个 KV 项以独立文件原子更新，可跨进程重启保留。请把该目录放在持久磁盘并纳入备份，限制系统用户权限；它包含密钥、用户资料和加密数据。建议只运行一个服务实例共享该目录；多实例/水平扩容时改用共享数据库或 Cloudflare KV。WebDAV 备份和浏览器功能与 Pages 版一致。
+
 ## Pages 拖放部署
 
 GitHub Actions 工作流 `.github/workflows/deploy-pages.yml` 在推送到 `master` 或手动运行时生成包含 `index.html`、`_worker.js` 和 `_headers` 的 Artifact。下载并解压 `cloudflare-pages-package.zip`，把三个文件一起拖放到 Cloudflare Pages 的 **Upload assets**；不能只上传 HTML。
