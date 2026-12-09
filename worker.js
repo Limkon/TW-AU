@@ -25,6 +25,12 @@ function cookie(req){return (req.headers.get('Cookie')||'').split(';').map(x=>x.
 async function session(req,env){const id=cookie(req);if(!id)return null;const s=await env.AUTH_KV.get('session:'+id,'json');if(!s||s.exp<Date.now()){if(s)await env.AUTH_KV.delete('session:'+id);return null}return s}
 const secureCookie=(id,max)=>`sid=${id}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${max}`;
 async function route(req,env){const url=new URL(req.url),path=url.pathname,method=req.method;
+ if(path==='/api/health'&&method==='GET'){
+  if(!env.AUTH_KV)return json({ok:false,worker:'ok',kv:'missing',code:'KV_BINDING_MISSING'},503);
+  try{await env.AUTH_KV.get('system:health');return json({ok:true,worker:'ok',kv:'ok'})}
+  catch(err){console.error('health KV check failed',err);return json({ok:false,worker:'ok',kv:'error',code:'KV_ACCESS_ERROR'},503)}
+ }
+ if(path.startsWith('/api/')&&!env.AUTH_KV)return json({error:'KV binding AUTH_KV 未加载。请确认 Pages 绑定并重新部署。',code:'KV_BINDING_MISSING'},503);
  if(path==='/api/register'&&method==='POST'){
   const {username,password}=await req.json();if(!validUser(username)||typeof password!=='string'||password.length<12||password.length>256)return json({error:'用户名至少 3 位；密码须为 12 至 256 个字符。'},400);
   const key=userKey(username);if(await env.AUTH_KV.get(key))return json({error:'该用户名已注册。'},409);
