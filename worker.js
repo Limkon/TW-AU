@@ -23,8 +23,10 @@ async function encryptionKey(env){
 async function seal(env, value){const key=await crypto.subtle.importKey('raw',await encryptionKey(env),'AES-GCM',false,['encrypt']);const iv=random(12),cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,enc.encode(JSON.stringify(value)));return {iv:b64(iv),data:b64(cipher)}}
 async function unseal(env, value){const key=await crypto.subtle.importKey('raw',await encryptionKey(env),'AES-GCM',false,['decrypt']);const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(value.iv)},key,unb64(value.data));return JSON.parse(new TextDecoder().decode(raw))}
 function cookie(req){return (req.headers.get('Cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('sid='))?.slice(4)}
-async function session(req,env){const id=cookie(req);if(!id)return null;const s=await env.AUTH_KV.get('session:'+id,'json');if(!s||s.exp<Date.now()){if(s)await env.AUTH_KV.delete('session:'+id);return null}return s}
-const secureCookie=(id,max)=>`sid=${id}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${max}`;
+async function signingKey(env){const raw=await encryptionKey(env),base=await crypto.subtle.importKey('raw',raw,'HKDF',false,['deriveKey']);return crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt:new Uint8Array(0),info:enc.encode('local-authenticator/session-signing/v1')},base,{name:'HMAC',hash:'SHA-256',length:256},false,['sign','verify'])}
+async function sessionToken(username,exp,env){const payload=b64(enc.encode(JSON.stringify({username,exp}))),key=await signingKey(env),sig=await crypto.subtle.sign('HMAC',key,enc.encode(payload));return payload+'.'+b64(sig)}
+async function session(req,env){const token=cookie(req);if(!token)return null;try{const [payload,sig,...extra]=token.split('.');if(!payload||!sig||extra.length)return null;const key=await signingKey(env);if(!await crypto.subtle.verify('HMAC',key,unb64(sig),enc.encode(payload)))return null;const data=JSON.parse(new TextDecoder().decode(unb64(payload)));if(!validUser(data.username)||!Number.isFinite(data.exp)||data.exp<Date.now())return null;return data}catch{return null}}
+const secureCookie=(token,max)=>`sid=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${max}`;
 async function route(req,env){const url=new URL(req.url),path=url.pathname,method=req.method;
  if(path==='/api/health'&&method==='GET'){
   if(!env.AUTH_KV)return json({ok:false,worker:'ok',kv:'missing',code:'KV_BINDING_MISSING'},503);
@@ -49,7 +51,7 @@ async function route(req,env){const url=new URL(req.url),path=url.pathname,metho
   const record=await env.AUTH_KV.get(userKey(username),'json');if(!record||!constantEqual(unb64(record.hash),unb64(await derive(password,unb64(record.salt),record.iterations||310000))))return json({error:'用户名或密码错误。'},401);
   return login(username,env);
  }
- if(path==='/api/logout'&&method==='POST'){const id=cookie(req);if(id)await env.AUTH_KV.delete('session:'+id);return json({ok:true},200,{'set-cookie':secureCookie('',0)});}
+ if(path==='/api/logout'&&method==='POST'){return json({ok:true},200,{'set-cookie':secureCookie('',0)});}
  if(path==='/api/me'&&method==='GET'){const s=await session(req,env);return s?json({username:s.username}):json({error:'请先登录。'},401)}
  if(path.startsWith('/api/')){
   const s=await session(req,env);if(!s)return json({error:'登录已失效，请重新登录。'},401);
@@ -64,5 +66,5 @@ async function route(req,env){const url=new URL(req.url),path=url.pathname,metho
  }
  return env.ASSETS.fetch(req);
 }
-async function login(username,env){const sid=b64(random(32)),days=Math.min(30,Math.max(1,Number(env.SESSION_DAYS)||7));await env.AUTH_KV.put('session:'+sid,JSON.stringify({username:username.toLowerCase(),exp:Date.now()+days*864e5}),{expirationTtl:days*86400});return json({username},200,{'set-cookie':secureCookie(sid,days*86400)});}
+async function login(username,env){const days=Math.min(30,Math.max(1,Number(env.SESSION_DAYS)||7)),exp=Date.now()+days*864e5,normalized=username.toLowerCase(),token=await sessionToken(normalized,exp,env);return json({username:normalized},200,{'set-cookie':secureCookie(token,days*86400)});}
 export default {fetch(req,env){return route(req,env).catch(err=>{console.error(err);return json({error:'服务暂时不可用。'},500)})}};

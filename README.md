@@ -18,7 +18,7 @@ GitHub Actions 工作流 `.github/workflows/deploy-pages.yml` 会在推送到 `m
 2. 打开 Pages 项目 **Settings → Functions → Bindings**，新增 KV namespace binding：**Variable name** 必须为 `AUTH_KV`，并选择刚创建的 namespace。
 3. 保存后重新上传部署包。
 
-第一次写入验证器数据时，Worker 会生成随机 AES-GCM 密钥，并将密钥保存在该 KV namespace 的 `system:encryption-key` 项中。数据按用户存入该 namespace。用户名、密码哈希、会话和加密密钥也在 KV 中，因此能读取该 namespace 的运维人员可访问相关数据。请备份 KV，避免首次初始化时多个并发写请求。
+第一次写入验证器数据时，Worker 会生成随机 AES-GCM 密钥，并将密钥保存在该 KV namespace 的 `system:encryption-key` 项中。数据按用户存入该 namespace。用户名、密码哈希和加密密钥也在 KV 中，因此能读取该 namespace 的运维人员可访问相关数据。登录会话使用由加密密钥派生的 HMAC 签名 HttpOnly Cookie，不为每次登录/请求创建或查询 KV session 记录；密钥会在 Worker isolate 内缓存，冷启动时读取一次。注销只清除当前浏览器 Cookie，已复制的旧凭证在过期前仍有效（最长 30 天）；需要立即撤销所有会话时轮换 KV 中的加密密钥会同时使现有加密数据不可读，因此不要轻易轮换。请备份 KV，避免首次初始化时多个并发写请求。
 
 ## 功能和安全说明
 
