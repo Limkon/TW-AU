@@ -1,29 +1,24 @@
-# 本地验证器（Cloudflare Pages Advanced Mode）
+# Cloudflare Pages TOTP Authenticator
 
-本项目保留 Cloudflare Pages 控制台上传部署，同时支持云端账户与同步。构建包包含静态页面和 Cloudflare Pages Advanced Mode Worker：`_worker.js`。Pages 识别该文件后，在同一域名上运行 API Worker 并托管静态页面；浏览器不直接连接 KV，也不需要 Cloudflare API Token。
+本项目是浏览器两步验证器，支持 TOTP（RFC 6238）、手动输入及浏览器二维码扫描，并将账户同步到 Cloudflare KV。Pages 控制台通过 Advanced Mode `_worker.js` 上传部署。
 
-## 生成上传包
+## Pages 拖放部署
 
-GitHub Actions 工作流 `.github/workflows/deploy-pages.yml` 会在推送到 `master` 或手动运行时：
+GitHub Actions 工作流 `.github/workflows/deploy-pages.yml` 在推送到 `master` 或手动运行时生成包含 `index.html`、`_worker.js` 和 `_headers` 的 Artifact。下载并解压 `cloudflare-pages-package.zip`，把三个文件一起拖放到 Cloudflare Pages 的 **Upload assets**；不能只上传 HTML。
 
-1. 将 `index.html` 复制到 `dist/`。
-2. 用 esbuild 将 `worker.js` 打包为 `dist/_worker.js`。
-3. 生成可拖放上传的 `cloudflare-pages-package.zip`，并将 ZIP 与 `dist/` 作为 Artifact 发布。
+Pages 项目 **Settings → Functions → Bindings** 中绑定 KV namespace：变量名 `AUTH_KV`。在 **Settings → Variables and Secrets** 配置 `ALLOW_REGISTRATION`（默认关闭）：
 
-在 GitHub 仓库 **Actions → Build Cloudflare Pages package → 对应运行记录 → Artifacts** 下载 Artifact。解压后把 `cloudflare-pages-package.zip` 解压，或直接上传 `dist/` 中的全部文件（`index.html`、`_worker.js`、`_headers`）到 Cloudflare Pages 控制台 **Upload assets**。不要只上传 `index.html`；缺少 `_worker.js` 时 API 会返回 404/405。
+- `false`：禁止新用户注册，但已有账户仍可登录。
+- `true`：允许注册。建议只在创建初始账户时临时开启，注册后关闭并重新部署。
 
-## 配置 KV
+未配置该变量时后端默认拒绝注册。Wrangler 部署配置中的默认值也是 `false`。
 
-1. 在 Cloudflare 创建 KV namespace。
-2. 打开 Pages 项目 **Settings → Functions → Bindings**，新增 KV namespace binding：**Variable name** 必须为 `AUTH_KV`，并选择刚创建的 namespace。
-3. 保存后重新上传部署包。
+## WebDAV 备份与恢复
 
-第一次写入验证器数据时，Worker 会生成随机 AES-GCM 密钥，并将密钥保存在该 KV namespace 的 `system:encryption-key` 项中。数据按用户存入该 namespace。用户名、密码哈希和加密密钥也在 KV 中，因此能读取该 namespace 的运维人员可访问相关数据。登录会话使用由加密密钥派生的 HMAC 签名 HttpOnly Cookie，不为每次登录/请求创建或查询 KV session 记录；密钥会在 Worker isolate 内缓存，冷启动时读取一次。注销只清除当前浏览器 Cookie，已复制的旧凭证在过期前仍有效（最长 30 天）；需要立即撤销所有会话时轮换 KV 中的加密密钥会同时使现有加密数据不可读，因此不要轻易轮换。请备份 KV，避免首次初始化时多个并发写请求。
+登录后打开 **备份/恢复**，输入完整的 WebDAV 文件 HTTPS 地址（含文件名）、WebDAV 用户名/密码，以及至少 12 位的备份加密密码。备份在浏览器用 PBKDF2-SHA-256 + AES-GCM 加密后再经 Worker 上传；恢复时先下载，再在浏览器解密。WebDAV 服务必须支持 HTTPS、Basic Auth、PUT 和 GET，目标目录需事先存在。
 
-## 功能和安全说明
+勾选“自动备份账户变更”并成功执行一次备份后，WebDAV 地址、用户名、WebDAV 密码和备份密码会用应用 AES-GCM 密钥加密保存到 KV 的 `webdav:<用户名>` 项。后续登录会自动读取，账户变更后自动备份；无需换设备后重新输入。可在备份面板删除保存的设置。加密密钥也在同一个 KV namespace，因此拥有 namespace 读取权限的运维人员可取得密钥并解密这些设置。备份密码遗失后无法恢复 WebDAV 备份；请妥善保管凭据并使用可信的 WebDAV 服务。
 
-- 注册/登录在同一 Pages 域名的 Worker API 中处理，Cookie 使用 HttpOnly、Secure、SameSite=Strict；前端不持有 Cloudflare API Token。
-- 用户验证器数据用 AES-GCM 加密后保存在 KV；不同登录用户的数据按用户名隔离。
-- TOTP 账户增删改后同步至 KV。更换设备登录同一账号可读取同步数据。
-- 密码至少 12 位；注册开放，公开部署前建议关闭公开注册并增加限流/邀请机制。
-- 使用 HTTPS；当前只支持 TOTP（RFC 6238），不支持 HOTP。
+## 数据与安全
+
+账户数据按用户名隔离，在 KV 中使用 AES-GCM 加密；加密密钥自动随机生成并保存在同一 KV namespace。登录使用 HttpOnly、Secure、SameSite=Strict 签名 Cookie，不为每个会话创建 KV 项。登录账户添加/删除 TOTP 项后会同步写回 KV。TOTP 密钥属于敏感信息，建议备份并限制 KV namespace 的访问权限。
