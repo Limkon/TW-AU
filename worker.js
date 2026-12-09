@@ -29,6 +29,7 @@ async function session(req,env){const token=cookie(req);if(!token)return null;tr
 const secureCookie=(token,max)=>`sid=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${max}`;
 async function route(req,env){const url=new URL(req.url),path=url.pathname,method=req.method;
  if(path==='/api/time'&&method==='GET')return json({now:Date.now()});
+ if(path==='/api/config'&&method==='GET')return json({allowRegistration:String(env.ALLOW_REGISTRATION).toLowerCase()==='true'});
  if(path==='/api/health'&&method==='GET'){
   if(!env.AUTH_KV)return json({ok:false,worker:'ok',kv:'missing',code:'KV_BINDING_MISSING'},503);
   try{await env.AUTH_KV.get('system:health');return json({ok:true,worker:'ok',kv:'ok'})}
@@ -36,6 +37,7 @@ async function route(req,env){const url=new URL(req.url),path=url.pathname,metho
  }
  if(path.startsWith('/api/')&&!env.AUTH_KV)return json({error:'KV binding AUTH_KV 未加载。请确认 Pages 绑定并重新部署。',code:'KV_BINDING_MISSING'},503);
  if(path==='/api/register'&&method==='POST'){
+  if(String(env.ALLOW_REGISTRATION).toLowerCase()!=='true')return json({error:'当前已关闭注册，请联系管理员开启。',code:'REGISTRATION_CLOSED'},403);
   let stage='request';
   try{
    const {username,password}=await req.json();
@@ -51,6 +53,35 @@ async function route(req,env){const url=new URL(req.url),path=url.pathname,metho
   const {username,password}=await req.json();if(typeof username!=='string'||typeof password!=='string')return json({error:'请输入用户名和密码。'},400);
   const record=await env.AUTH_KV.get(userKey(username),'json');if(!record||!constantEqual(unb64(record.hash),unb64(await derive(password,unb64(record.salt),record.iterations||310000))))return json({error:'用户名或密码错误。'},401);
   return login(username,env);
+ }
+ if((path==='/api/webdav/backup'||path==='/api/webdav/restore')&&method==='POST'){
+  const s=await session(req,env);if(!s)return json({error:'登录已失效，请重新登录。'},401);
+  let input;try{input=await req.json()}catch{return json({error:'请求内容不是有效 JSON。'},400)}
+  if(typeof input.url!=='string'||typeof input.username!=='string'||typeof input.password!=='string')return json({error:'请填写 WebDAV 地址和凭据。'},400);
+  let target;try{target=new URL(input.url)}catch{return json({error:'WebDAV 地址格式无效。'},400)}
+  if(target.protocol!=='https:'||target.username||target.password||target.hash)return json({error:'WebDAV 地址必须使用 HTTPS，且不能在 URL 中嵌入凭据。'},400);
+  if(target.hostname==='localhost'||target.hostname.endsWith('.localhost'))return json({error:'不支持本机地址，请使用公网 HTTPS WebDAV 服务。'},400);
+  const auth=btoa(String.fromCharCode(...new TextEncoder().encode(input.username+':'+input.password))),headers={authorization:'Basic '+auth};
+  if(path==='/api/webdav/backup'){
+   if(!input.blob||input.blob.format!=='tw-au-backup-v1'||typeof input.blob.data!=='string'||input.blob.data.length>500000)return json({error:'备份文件格式无效或过大。'},400);
+   headers['content-type']='application/json';const response=await fetch(target.href,{method:'PUT',headers,body:JSON.stringify(input.blob),redirect:'manual'});
+   return response.ok?json({ok:true}):json({error:`WebDAV 上传失败（HTTP ${response.status}）。请检查地址、权限，并确认目标目录已存在。`},502);
+  }
+  const response=await fetch(target.href,{method:'GET',headers,redirect:'manual'});if(!response.ok)return json({error:`WebDAV 下载失败（HTTP ${response.status}）。`},502);
+  const length=Number(response.headers.get('content-length')||0);if(length>500000)return json({error:'备份文件过大。'},413);const text=await response.text();if(text.length>500000)return json({error:'备份文件过大。'},413);
+  let blob;try{blob=JSON.parse(text)}catch{return json({error:'WebDAV 文件不是有效的 JSON 备份。'},400)}if(!blob||blob.format!=='tw-au-backup-v1'||typeof blob.data!=='string')return json({error:'文件不是本验证器的加密备份。'},400);return json({blob});
+ }
+ if(path==='/api/webdav/settings'){
+  const s=await session(req,env);if(!s)return json({error:'登录已失效，请重新登录。'},401);const key='webdav:'+s.username;
+  if(method==='GET'){const stored=await env.AUTH_KV.get(key,'json');return json({settings:stored?await unseal(env,stored):null})}
+  if(method==='DELETE'){await env.AUTH_KV.delete(key);return json({ok:true})}
+  if(method==='PUT'){
+   let settings;try{settings=await req.json()}catch{return json({error:'请求内容不是有效 JSON。'},400)}
+   if(typeof settings.url!=='string'||typeof settings.username!=='string'||typeof settings.password!=='string'||typeof settings.backupPassword!=='string'||settings.url.length>2000||settings.username.length>300||settings.password.length>1000||settings.backupPassword.length<12||settings.backupPassword.length>256)return json({error:'WebDAV 配置无效。'},400);
+   let remote;try{remote=new URL(settings.url)}catch{return json({error:'WebDAV 地址格式无效。'},400)}if(remote.protocol!=='https:'||remote.username||remote.password||remote.hash)return json({error:'WebDAV 地址必须使用 HTTPS，且不能在 URL 中嵌入凭据。'},400);
+   await env.AUTH_KV.put(key,JSON.stringify(await seal(env,settings)));return json({ok:true})
+  }
+  return json({error:'不支持的请求方法。'},405)
  }
  if(path==='/api/logout'&&method==='POST'){return json({ok:true},200,{'set-cookie':secureCookie('',0)});}
  if(path==='/api/me'&&method==='GET'){const s=await session(req,env);return s?json({username:s.username}):json({error:'请先登录。'},401)}
