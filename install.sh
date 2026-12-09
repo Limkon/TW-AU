@@ -86,5 +86,5 @@ cat <<EOF
 配置文件：$ENV_FILE
 
 生产环境请在前面配置 HTTPS 反向代理（例如 Caddy/Nginx）并转发到 127.0.0.1:3000。
-默认禁止注册；需创建账户时，在 $ENV_FILE 中临时设 ALLOW_REGISTRATION=true，执行 systemctl restart $SERVICE，注册后改回 false 并再次重启。
+首次访问且尚无用户时可直接创建首个账户。后续如需开放其他用户注册，在 $ENV_FILE 中临时设 ALLOW_REGISTRATION=true，执行 systemctl restart $SERVICE；完成后改回 false 并再次重启。
 EOF

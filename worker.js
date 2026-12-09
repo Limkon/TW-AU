@@ -73,7 +73,7 @@ async function route(req,env){const url=new URL(req.url),path=url.pathname,metho
  }
  if(path==='/api/login'&&method==='POST'){
   let input;try{input=await req.json()}catch{return json({error:'请求内容不是有效 JSON。'},400)}
-  const {username,password}=input||{};if(typeof username!=='string'||typeof password!=='string')return json({error:'请输入用户名和密码。'},400);
+  const {username,password}=input||{};if(!validUser(username)||typeof password!=='string'||password.length<12||password.length>256)return json({error:'请输入有效用户名和 12 至 256 个字符的密码。'},400);
   const limit=await loginRateLimited(req,env);if(limit.limited)return json({error:'登录尝试过多，请稍后重试。',code:'LOGIN_RATE_LIMITED'},429,{'retry-after':String(limit.wait)});
   const record=await env.AUTH_KV.get(userKey(username),'json');if(!record||!constantEqual(unb64(record.hash),unb64(await derive(password,unb64(record.salt),record.iterations||310000)))){await recordLoginFailure(limit.key,env);return json({error:'用户名或密码错误。'},401)}
   await env.AUTH_KV.delete(limit.key);return login(username,env);
