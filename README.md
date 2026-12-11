@@ -35,9 +35,9 @@ Pages 项目 **Settings → Functions → Bindings** 中绑定 KV namespace：�
 
 ## WebDAV 备份与恢复
 
-登录后打开 **备份/恢复**，输入 WebDAV 目录 HTTPS 地址（程序会在目录下使用 `authenticator-backup.json`）或以 `.json` 结尾的完整文件地址、WebDAV 用户名/密码，以及至少 12 位的备份加密密码。备份在浏览器用 PBKDF2-SHA-256 + AES-GCM 加密后再经 Worker 上传；恢复时先下载，再在浏览器解密。WebDAV 服务必须支持 HTTPS、Basic Auth、PUT 和 GET，目标目录需事先存在。WebDAV URL 必须使用 HTTPS，不能在 URL 中嵌入凭据；IP 字面地址、本机名及常见私有网络域名会被拒绝。
+登录后打开 **备份/恢复**，可设置一个或两个 WebDAV 目标；每个目标填写 HTTPS 目录地址（目录下使用 `authenticator-backup.json`）或以 `.json` 结尾的完整文件地址，以及各自的用户名/密码。两份备份共用一个至少 12 位的加密密码。备份在浏览器用 PBKDF2-SHA-256 + AES-GCM 加密后再经 Worker 上传；自动备份会尝试写入所有已配置目标，页面会报告部分失败；恢复时可选择任一目标。WebDAV 服务必须支持 HTTPS、Basic Auth、PUT 和 GET，目标目录需事先存在。WebDAV URL 必须使用 HTTPS，不能在 URL 中嵌入凭据；IP 字面地址、本机名及常见私有网络域名会被拒绝。双目标提供的是冗余，不会增强加密强度；建议选不同服务提供商，并妥善保管共同的备份密码。
 
-勾选“自动备份账户变更”并成功执行一次备份后，WebDAV 地址、用户名、WebDAV 密码和备份密码会用应用 AES-GCM 密钥加密后保存到当前部署的应用存储中。Cloudflare Pages 部署将这些设置和密钥放在绑定的 KV namespace；Node.js 部署则写入本地数据目录。后续登录会自动读取，账户变更后自动备份；无需换浏览器重新输入。可在备份面板删除已保存的设置。拥有对应存储读取权限的运维人员也可取得应用密钥并解密这些设置。备份密码遗失后无法恢复 WebDAV 备份；请妥善保管凭据并使用可信的 WebDAV 服务。
+勾选“自动备份账户变更”并成功执行一次备份后，所有 WebDAV 目标地址及各自凭据、共用备份密码会用应用 AES-GCM 密钥加密后保存到当前部署的应用存储中。Cloudflare Pages 部署将这些设置和密钥放在绑定的 KV namespace；Node.js 部署则写入本地数据目录。后续登录会自动读取，账户变更后自动备份；无需换浏览器重新输入。可在备份面板删除已保存的设置。拥有对应存储读取权限的运维人员也可取得应用密钥并解密这些设置。备份密码遗失后无法恢复 WebDAV 备份；请妥善保管凭据并使用可信的 WebDAV 服务。
 
 ## 页面防窥（非系统级防截屏）
 

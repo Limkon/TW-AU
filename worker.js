@@ -99,9 +99,11 @@ async function route(req,env){const url=new URL(req.url),path=url.pathname,metho
   if(method==='DELETE'){await env.AUTH_KV.delete(key);return json({ok:true})}
   if(method==='PUT'){
    let settings;try{settings=await req.json()}catch{return json({error:'请求内容不是有效 JSON。'},400)}
-   if(typeof settings.url!=='string'||typeof settings.username!=='string'||typeof settings.password!=='string'||typeof settings.backupPassword!=='string'||settings.url.length>2000||settings.username.length>300||settings.password.length>1000||settings.backupPassword.length<12||settings.backupPassword.length>256)return json({error:'WebDAV 配置无效。'},400);
-   if(!validWebDavUrl(settings.url))return json({error:'WebDAV 地址须为公网 HTTPS 主机，不能嵌入凭据或使用 IP 字面地址、本机/私有网络主机。'},400);
-   await env.AUTH_KV.put(key,JSON.stringify(await seal(env,settings)));return json({ok:true})
+   const destinations=Array.isArray(settings?.destinations)?settings.destinations:[{url:settings?.url,username:settings?.username,password:settings?.password}];
+   if(destinations.length<1||destinations.length>2||typeof settings?.backupPassword!=='string'||settings.backupPassword.length<12||settings.backupPassword.length>256)return json({error:'WebDAV 配置无效：需设置 1 至 2 个目标及至少 12 位备份密码。'},400);
+   for(const destination of destinations){if(!destination||typeof destination.url!=='string'||typeof destination.username!=='string'||typeof destination.password!=='string'||destination.url.length>2000||destination.username.length>300||destination.password.length>1000)return json({error:'WebDAV 目标配置无效。'},400);if(!validWebDavUrl(destination.url))return json({error:'每个 WebDAV 目标都必须使用公网 HTTPS 地址，不能嵌入凭据或使用 IP 字面地址、本机/私有网络主机。'},400)}
+   const normalized={destinations:destinations.map(d=>({url:d.url,username:d.username,password:d.password})),backupPassword:settings.backupPassword,enabled:settings.enabled!==false};
+   await env.AUTH_KV.put(key,JSON.stringify(await seal(env,normalized)));return json({ok:true})
   }
   return json({error:'不支持的请求方法。'},405)
  }
