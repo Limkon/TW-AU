@@ -26,20 +26,13 @@ test('S3 backup uses SigV4 and a namespaced object key', async t => {
   assert.match(request.url, /^https:\/\/backup-bucket\.s3\.us-east-1\.amazonaws\.com\/tw-au\/user\/authenticator-backup\.json$/);
 });
 
-test('Telegram file reference supports backup and restore', async t => {
-  const originalFetch = globalThis.fetch;
-  t.after(() => { globalThis.fetch = originalFetch; });
-  globalThis.fetch = async url => {
-    const target = String(url);
-    if (target.includes('/sendDocument')) return Response.json({ ok: true, result: { document: { file_id: 'remote-file-id' } } });
-    if (target.includes('/getFile?')) return Response.json({ ok: true, result: { file_path: 'documents/backup.json' } });
-    return Response.json(blob);
-  };
-  const source = { id: 'telegram-1', name: 'Telegram', type: 'telegram', botToken: `123456:${'A'.repeat(30)}`, chatId: '-100123' };
-  const sent = await transferStorageSource(source, 'backup', blob, isPublicHttps);
-  assert.equal(sent.remoteRef, 'remote-file-id');
-  const restored = await transferStorageSource({ ...source, remoteRef: sent.remoteRef }, 'restore', null, isPublicHttps);
-  assert.deepEqual(restored.blob, blob);
+test('Telegram updates the prior backup message in place and restores its document', async t => {
+  const originalFetch=globalThis.fetch;t.after(()=>{globalThis.fetch=originalFetch});const calls=[];
+  globalThis.fetch=async(url,init={})=>{const target=String(url);calls.push({target,init});if(target.includes('/sendDocument'))return Response.json({ok:true,result:{message_id:77,chat:{id:-100123},document:{file_id:'remote-file-id'}}});if(target.includes('/editMessageMedia'))return Response.json({ok:true,result:{message_id:77,chat:{id:-100123},document:{file_id:'updated-file-id'}}});if(target.includes('/getFile?'))return Response.json({ok:true,result:{file_path:'documents/backup.json'}});return Response.json(blob)};
+  const source={id:'telegram-1',name:'Telegram',type:'telegram',botToken:`123456:${'A'.repeat(30)}`,chatId:'-100123'};
+  const sent=await transferStorageSource(source,'backup',blob,isPublicHttps);assert.deepEqual(sent.remoteRef,{fileId:'remote-file-id',messageId:77,chatId:-100123});
+  const updated=await transferStorageSource({...source,remoteRef:sent.remoteRef},'backup',blob,isPublicHttps);assert.deepEqual(updated.remoteRef,{fileId:'updated-file-id',messageId:77,chatId:-100123});assert.equal(calls.filter(call=>call.target.includes('/editMessageMedia')).length,1);assert.equal(calls.filter(call=>call.target.includes('/sendDocument')).length,1);
+  const restored=await transferStorageSource({...source,remoteRef:updated.remoteRef},'restore',null,isPublicHttps);assert.deepEqual(restored.blob,blob);assert.match(calls.find(call=>call.target.includes('/getFile?')).target,/updated-file-id/);
 });
 
 test('storage source validation rejects non-HTTPS endpoints', () => {
