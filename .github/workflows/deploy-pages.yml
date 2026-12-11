@@ -1,0 +1,47 @@
+name: Build Cloudflare Pages package
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-pages-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Assemble Pages output directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          mkdir -p dist
+          cp index.html dist/
+          npx --yes esbuild@0.25.0 worker.js --bundle --outfile=dist/_worker.js --format=esm --platform=browser --target=esnext
+          cat > dist/_headers <<'EOF'
+          /*
+            X-Content-Type-Options: nosniff
+            Referrer-Policy: no-referrer
+            X-Frame-Options: DENY
+          EOF
+          (cd dist && zip -qr ../cloudflare-pages-package.zip .)
+
+      - name: Upload Pages deployment package
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-pages-deployment-${{ github.sha }}
+          path: |
+            dist/
+            cloudflare-pages-package.zip
+          if-no-files-found: error
+          retention-days: 14
