@@ -2,12 +2,14 @@ import { createServer } from 'node:http';
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { Readable } from 'node:stream';
+import { resolveClientIp } from './client-ip.js';
 import worker from './worker.js';
 
 const port = Number(process.env.PORT || 3000);
 const host = process.env.HOST || '0.0.0.0';
 const dataDir = resolve(process.env.DATA_DIR || './data/kv');
 const indexFile = resolve('./index.html');
+
 
 class FileKV {
   pathFor(key) {
@@ -51,6 +53,9 @@ class FileKV {
 const kv = new FileKV();
 const env = {
   AUTH_KV: kv,
+  ENCRYPTION_KEY: process.env.ENCRYPTION_KEY,
+  INITIAL_ADMIN_USERNAME: process.env.INITIAL_ADMIN_USERNAME,
+  INITIAL_ADMIN_TOKEN: process.env.INITIAL_ADMIN_TOKEN,
   SESSION_DAYS: process.env.SESSION_DAYS || '7',
   ALLOW_REGISTRATION: process.env.ALLOW_REGISTRATION || 'false',
   ASSETS: {
@@ -83,8 +88,9 @@ const server = createServer(async (incoming, outgoing) => {
       if (Array.isArray(value)) value.forEach(v => headers.append(name, v));
       else if (value !== undefined) headers.set(name, value);
     }
-    headers.set('x-auth-client-ip', incoming.socket.remoteAddress || 'unknown');
-    headers.set('cf-connecting-ip', incoming.socket.remoteAddress || 'unknown');
+    const remoteIp=resolveClientIp(incoming.socket.remoteAddress,incoming.headers['x-forwarded-for'],process.env.TRUST_PROXY_IPS);
+    headers.set('x-auth-client-ip', remoteIp);
+    headers.set('cf-connecting-ip', remoteIp);
     const method = incoming.method || 'GET';
     const body = method === 'GET' || method === 'HEAD' ? undefined : await readRequestBody(incoming);
     const request = new Request(new URL(incoming.url || '/', 'http://localhost'), { method, headers, body });

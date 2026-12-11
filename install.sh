@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+umask 077
 
 REPO="https://codeload.github.com/Limkon/TW-AU/tar.gz/refs/heads/master"
 APP_DIR="/opt/tw-au"
@@ -35,15 +36,37 @@ chown -R root:root "$APP_DIR"
 install -d -o "$SERVICE" -g "$SERVICE" -m 0700 "$STATE_DIR" "$STATE_DIR/kv"
 
 if [[ ! -f "$ENV_FILE" ]]; then
-  cat > "$ENV_FILE" <<'EOF'
+  ENCRYPTION_KEY="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')"
+  INITIAL_ADMIN_TOKEN="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')"
+  cat > "$ENV_FILE" <<EOF
 HOST=127.0.0.1
 PORT=3000
 DATA_DIR=/var/lib/tw-au/kv
 ALLOW_REGISTRATION=false
 SESSION_DAYS=7
+INITIAL_ADMIN_USERNAME=admin
+INITIAL_ADMIN_TOKEN=$INITIAL_ADMIN_TOKEN
+ENCRYPTION_KEY=$ENCRYPTION_KEY
 EOF
   chmod 0600 "$ENV_FILE"
 fi
+
+if ! grep -q '^INITIAL_ADMIN_USERNAME=' "$ENV_FILE"; then
+  printf '\nINITIAL_ADMIN_USERNAME=admin\n' >> "$ENV_FILE"
+fi
+if ! grep -q '^INITIAL_ADMIN_TOKEN=' "$ENV_FILE"; then
+  printf 'INITIAL_ADMIN_TOKEN=%s\n' "$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')" >> "$ENV_FILE"
+fi
+if ! grep -q '^ENCRYPTION_KEY=' "$ENV_FILE"; then
+  DATA_DIR_VALUE="$(sed -n 's/^DATA_DIR=//p' "$ENV_FILE" | tail -n 1)"
+  DATA_DIR_VALUE="${DATA_DIR_VALUE:-$STATE_DIR/kv}"
+  [[ "$DATA_DIR_VALUE" == /* ]] || DATA_DIR_VALUE="$APP_DIR/$DATA_DIR_VALUE"
+  KEY_FILE="$(node -e 'process.stdout.write(Buffer.from("system:encryption-key").toString("base64url"))').json"
+  if [[ ! -f "$DATA_DIR_VALUE/$KEY_FILE" ]]; then
+    printf 'ENCRYPTION_KEY=%s\n' "$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')" >> "$ENV_FILE"
+  fi
+fi
+chmod 0600 "$ENV_FILE"
 
 cat > "$SERVICE_FILE" <<EOF
 [Unit]
@@ -86,5 +109,5 @@ cat <<EOF
 配置文件：$ENV_FILE
 
 生产环境请在前面配置 HTTPS 反向代理（例如 Caddy/Nginx）并转发到 127.0.0.1:3000。
-首次访问且尚无用户时可直接创建首个账户。后续如需开放其他用户注册，在 $ENV_FILE 中临时设 ALLOW_REGISTRATION=true，执行 systemctl restart $SERVICE；完成后改回 false 并再次重启。
+首次访问且尚无用户时，使用用户名 admin，并从 $ENV_FILE 读取 INITIAL_ADMIN_TOKEN 填入初始化令牌。后续如需开放其他用户注册，在 $ENV_FILE 中临时设 ALLOW_REGISTRATION=true，执行 systemctl restart $SERVICE；完成后改回 false 并再次重启。
 EOF
