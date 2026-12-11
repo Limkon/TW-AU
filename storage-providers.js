@@ -20,7 +20,7 @@ export function validateStorageSource(source, isPublicHttps) {
     if (source.endpoint) {let endpoint;try{endpoint=new URL(source.endpoint)}catch{return 'S3 Endpoint 必须是有效的公网 HTTPS 地址。'}if(source.endpoint.length>2000||!isPublicHttps(source.endpoint)||endpoint.search||endpoint.hash)return 'S3 Endpoint 必须是有效的公网 HTTPS 地址，不能包含查询参数或片段。'}
     return null;
   }
-  if (typeof source.botToken!=='string'||source.botToken.length>256||!/^\d+:[A-Za-z0-9_-]{20,}$/.test(source.botToken)||typeof source.chatId!=='string'||!source.chatId||source.chatId.length>128||(source.remoteRef!==undefined&&(typeof source.remoteRef!=='string'||source.remoteRef.length>1024))) return 'Telegram 配置无效：请填写 Bot Token 和 Chat ID。';
+  if (typeof source.botToken!=='string'||source.botToken.length>256||!/^\d+:[A-Za-z0-9_-]{20,}$/.test(source.botToken)||typeof source.chatId!=='string'||!source.chatId||source.chatId.length>128||(source.remoteRef!==undefined&&!(typeof source.remoteRef==='string'&&source.remoteRef.length<=1024)&&!(source.remoteRef&&typeof source.remoteRef==='object'&&typeof source.remoteRef.fileId==='string'&&source.remoteRef.fileId.length<=1024&&Number.isSafeInteger(Number(source.remoteRef.messageId))&&(typeof source.remoteRef.chatId==='string'||Number.isSafeInteger(source.remoteRef.chatId))))) return 'Telegram 配置无效：请填写 Bot Token 和 Chat ID。';
   return null;
 }
 
@@ -79,13 +79,29 @@ export async function transferStorageSource(source, action, blob, isPublicHttps)
   if(source.type==='s3'||source.type==='r2') return action==='backup'?(await signedS3Request(source,'PUT',blob),{ok:true}):{blob:await signedS3Request(source,'GET',null)};
   const api=`https://api.telegram.org/bot${source.botToken}`;
   if(action==='backup') {
-    const form=new FormData(); form.append('chat_id',source.chatId); form.append('document',new Blob([JSON.stringify(blob)],{type:'application/json'}),'authenticator-backup.json');
-    const response=await remoteFetch(`${api}/sendDocument`,{method:'POST',body:form}); const result=await response.json().catch(()=>null);
+    const document=new Blob([JSON.stringify(blob)],{type:'application/json'});
+    const prior=source.remoteRef&&typeof source.remoteRef==='object'?source.remoteRef:null;
+    if(prior?.messageId&&prior?.chatId){
+      const form=new FormData();form.append('chat_id',String(prior.chatId));form.append('message_id',String(prior.messageId));form.append('media',JSON.stringify({type:'document',media:'attach://backup',caption:'TW-AU 加密验证器备份'}));form.append('backup',document,'authenticator-backup.json');
+      const edited=await remoteFetch(`${api}/editMessageMedia`,{method:'POST',body:form});const result=await edited.json().catch(()=>null);
+      if(edited.ok&&result?.ok&&result.result?.document?.file_id)return {ok:true,remoteRef:{fileId:result.result.document.file_id,messageId:prior.messageId,chatId:prior.chatId}};
+      // Telegram only permits editing eligible recent messages. If it cannot edit, send a new message and try to remove the old one.
+      const formNew=new FormData();formNew.append('chat_id',source.chatId);formNew.append('document',document,'authenticator-backup.json');
+      const sent=await remoteFetch(`${api}/sendDocument`,{method:'POST',body:formNew}),sentResult=await sent.json().catch(()=>null);
+      if(!sent.ok||!sentResult?.ok||!sentResult.result?.document?.file_id)throw new Error('Telegram 无法覆盖旧消息，且新备份上传失败。');
+      const newRef={fileId:sentResult.result.document.file_id,messageId:sentResult.result.message_id,chatId:sentResult.result.chat?.id??source.chatId};
+      let removed=false;try{const deleted=await remoteFetch(`${api}/deleteMessage`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({chat_id:prior.chatId,message_id:prior.messageId})}),deleteResult=await deleted.json().catch(()=>null);removed=deleted.ok&&!!deleteResult?.ok}catch{}
+      return {ok:true,remoteRef:newRef,...(removed?{}:{warning:'Telegram 不允许编辑或删除旧备份消息；本次已发送新文件，旧文件仍保留。'})};
+    }
+    const form=new FormData();form.append('chat_id',source.chatId);form.append('document',document,'authenticator-backup.json');
+    const response=await remoteFetch(`${api}/sendDocument`,{method:'POST',body:form});const result=await response.json().catch(()=>null);
     if(!response.ok||!result?.ok||!result.result?.document?.file_id)throw new Error('Telegram 上传失败，请检查 Bot Token、Chat ID 和机器人权限。');
-    return {ok:true,remoteRef:result.result.document.file_id};
+    return {ok:true,remoteRef:{fileId:result.result.document.file_id,messageId:result.result.message_id,chatId:result.result.chat?.id??source.chatId}};
   }
   if(!source.remoteRef)throw new Error('该 Telegram 存储源还没有已上传的备份文件。');
-  const lookup=await remoteFetch(`${api}/getFile?file_id=${encodeURIComponent(source.remoteRef)}`);const file=await lookup.json().catch(()=>null);
+  const fileId=typeof source.remoteRef==='string'?source.remoteRef:source.remoteRef.fileId;
+  if(!fileId)throw new Error('Telegram 备份引用无效，请重新上传一次备份。');
+  const lookup=await remoteFetch(`${api}/getFile?file_id=${encodeURIComponent(fileId)}`);const file=await lookup.json().catch(()=>null);
   if(!lookup.ok||!file?.ok||!file.result?.file_path)throw new Error('Telegram 无法读取备份文件；请重新上传一次备份。');
   const download=await remoteFetch(`https://api.telegram.org/file/bot${source.botToken}/${file.result.file_path}`); if(!download.ok)throw new Error('从 Telegram 下载备份失败。');
   return {blob:await readBackupJson(download,'Telegram')};
