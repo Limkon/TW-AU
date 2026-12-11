@@ -1,11 +1,15 @@
+import { testStorageSource, transferStorageSource, validateStorageSource } from './storage-providers.js';
 const enc = new TextEncoder();
 const json = (obj, status=200, headers={}) => new Response(JSON.stringify(obj), {status, headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store',...headers}});
+async function readJson(req,limit=1024*1024){const declared=Number(req.headers.get('content-length')||0);if(declared>limit)throw Object.assign(new Error('Request body too large'),{status:413});const reader=req.body?.getReader();if(!reader)throw new Error('Missing request body');const chunks=[];let size=0;while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>limit){await reader.cancel().catch(()=>{});throw Object.assign(new Error('Request body too large'),{status:413})}chunks.push(value)}const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))}
+const invalidJsonResponse=err=>json({error:err?.status===413?'请求内容过大。':'请求内容不是有效 JSON。'},err?.status||400);
 const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 const unb64 = s => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')), c=>c.charCodeAt(0));
 const random = n => {const a=new Uint8Array(n);crypto.getRandomValues(a);return a};
 const constantEqual=(a,b)=>{let x=a.length^b.length;for(let i=0;i<Math.max(a.length,b.length);i++)x|=(a[i%a.length]||0)^(b[i%b.length]||0);return x===0};
 const validUser = s => typeof s==='string' && /^[\p{L}\p{N}_.@-]{3,64}$/u.test(s);
 const sameAccount=(a,b)=>a&&b&&a.issuer===b.issuer&&a.account===b.account&&a.secret===b.secret;
+const validAccount=a=>a&&typeof a.issuer==='string'&&a.issuer.length<=80&&typeof a.account==='string'&&a.account.length<=120&&typeof a.secret==='string'&&a.secret.length>=16&&a.secret.length<=256&&/^[A-Z2-7]+=*$/i.test(a.secret)&&Number.isInteger(a.digits??6)&&(a.digits??6)>=6&&(a.digits??6)<=10&&Number.isInteger(a.period??30)&&(a.period??30)>=1&&(a.period??30)<=300;
 function removesAccounts(previous,next){const remaining=next.slice();for(const old of previous){const index=remaining.findIndex(item=>sameAccount(old,item));if(index<0)return true;remaining.splice(index,1)}return false}
 async function firstRun(env){if(await env.AUTH_KV.get('system:owner'))return false;const existing=await env.AUTH_KV.list({prefix:'user:',limit:1});return !existing?.keys?.length}
 const PASSWORD_HASH_ITERATIONS=100000;
@@ -22,24 +26,23 @@ const isPrivateWebDavTarget = hostname => {
  }
  return false;
 };
-function validWebDavUrl(value){try{const target=new URL(value);return target.protocol==='https:'&&!target.username&&!target.password&&!target.hash&&!isPrivateWebDavTarget(target.hostname)?target:null}catch{return null}}
-let cachedEncryptionKey;
+function validWebDavUrl(value){try{const target=new URL(value);return target.protocol==='https:'&&!target.username&&!target.password&&!target.search&&!target.hash&&!isPrivateWebDavTarget(target.hostname)?target:null}catch{return null}}
+let cachedEncryptionKey,encryptionKeyPromise;
 async function encryptionKey(env){
-  if(env.ENCRYPTION_KEY)return unb64(env.ENCRYPTION_KEY);
+  if(cachedEncryptionKey&&!env.ENCRYPTION_KEY)return cachedEncryptionKey;
+  if(env.ENCRYPTION_KEY){const configured=unb64(env.ENCRYPTION_KEY);if(configured.length!==32)throw new Error('ENCRYPTION_KEY must decode to 32 bytes');if(cachedEncryptionKey&&constantEqual(cachedEncryptionKey,configured))return configured;const fingerprint=b64(await crypto.subtle.digest('SHA-256',configured)),marker=await env.AUTH_KV.get('system:encryption-key-fingerprint'),stored=await env.AUTH_KV.get('system:encryption-key');if(marker&&marker!==fingerprint)throw new Error('ENCRYPTION_KEY fingerprint changed; refusing to invalidate encrypted data');if(stored){const existing=unb64(stored);if(existing.length!==32||!constantEqual(existing,configured))throw new Error('ENCRYPTION_KEY does not match the existing stored key; refusing to invalidate encrypted data');}if(!marker)await env.AUTH_KV.put('system:encryption-key-fingerprint',fingerprint);cachedEncryptionKey=configured;return configured}
   if(cachedEncryptionKey)return cachedEncryptionKey;
-  const stored=await env.AUTH_KV.get('system:encryption-key');
-  if(stored){cachedEncryptionKey=unb64(stored);return cachedEncryptionKey;}
-  // Generated on first use and retained in KV. KV offers no atomic create, so deploy/setup should be single-writer.
-  const generated=random(32), encoded=b64(generated);
-  await env.AUTH_KV.put('system:encryption-key',encoded);
-  cachedEncryptionKey=generated;
-  return generated;
+  if(!encryptionKeyPromise)encryptionKeyPromise=(async()=>{const stored=await env.AUTH_KV.get('system:encryption-key');if(!stored)throw new Error('ENCRYPTION_KEY_REQUIRED');const existing=unb64(stored);if(existing.length!==32)throw new Error('Stored encryption key must be 32 bytes');const marker=await env.AUTH_KV.get('system:encryption-key-fingerprint'),fingerprint=b64(await crypto.subtle.digest('SHA-256',existing));if(marker&&marker!==fingerprint)throw new Error('Stored encryption key fingerprint mismatch');return existing})();
+  try{cachedEncryptionKey=await encryptionKeyPromise;return cachedEncryptionKey}catch(err){encryptionKeyPromise=null;throw err}
 }
 async function seal(env, value){const key=await crypto.subtle.importKey('raw',await encryptionKey(env),'AES-GCM',false,['encrypt']);const iv=random(12),cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,enc.encode(JSON.stringify(value)));return {iv:b64(iv),data:b64(cipher)}}
 async function unseal(env, value){const key=await crypto.subtle.importKey('raw',await encryptionKey(env),'AES-GCM',false,['decrypt']);const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(value.iv)},key,unb64(value.data));return JSON.parse(new TextDecoder().decode(raw))}
 function cookie(req){return (req.headers.get('Cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('sid='))?.slice(4)}
 async function loginLimitKey(req){const ip=req.headers.get('CF-Connecting-IP')||req.headers.get('x-auth-client-ip')||'unknown';return 'login-limit:'+b64(await crypto.subtle.digest('SHA-256',enc.encode(ip)))}
-async function loginRateLimited(req,env){const key=await loginLimitKey(req),record=await env.AUTH_KV.get(key,'json'),now=Date.now();if(!record||now-record.start>=900000)return {key,limited:false};return {key,limited:record.count>=10,wait:Math.max(1,Math.ceil((900000-(now-record.start))/1000))}}
+async function registrationLimitKey(req){return 'registration-limit:'+((await loginLimitKey(req)).slice('login-limit:'.length))}
+async function rateLimitForKey(key,env){const record=await env.AUTH_KV.get(key,'json'),now=Date.now();if(!record||now-record.start>=900000)return {key,limited:false};return {key,limited:record.count>=10,wait:Math.max(1,Math.ceil((900000-(now-record.start))/1000))}}
+async function loginRateLimited(req,env){return rateLimitForKey(await loginLimitKey(req),env)}
+async function registrationRateLimited(req,env){return rateLimitForKey(await registrationLimitKey(req),env)}
 async function recordLoginFailure(key,env){const now=Date.now(),record=await env.AUTH_KV.get(key,'json');const next=!record||now-record.start>=900000?{start:now,count:1}:{...record,count:record.count+1};await env.AUTH_KV.put(key,JSON.stringify(next),{expirationTtl:900})}
 async function signingKey(env){const raw=await encryptionKey(env),base=await crypto.subtle.importKey('raw',raw,'HKDF',false,['deriveKey']);return crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt:new Uint8Array(0),info:enc.encode('local-authenticator/session-signing/v1')},base,{name:'HMAC',hash:'SHA-256',length:256},false,['sign','verify'])}
 async function sessionToken(username,exp,env){const payload=b64(enc.encode(JSON.stringify({username,exp}))),key=await signingKey(env),sig=await crypto.subtle.sign('HMAC',key,enc.encode(payload));return payload+'.'+b64(sig)}
@@ -47,22 +50,25 @@ async function session(req,env){const token=cookie(req);if(!token)return null;tr
 const secureCookie=(token,max)=>`sid=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${max}`;
 async function route(req,env){const url=new URL(req.url),path=url.pathname,method=req.method;
  if(path==='/api/time'&&method==='GET')return json({now:Date.now()});
- if(path==='/api/config'&&method==='GET'){if(!env.AUTH_KV)return json({allowRegistration:false,firstRun:false});const isFirstRun=await firstRun(env),registrationEnabled=String(env.ALLOW_REGISTRATION).toLowerCase()==='true';return json({allowRegistration:registrationEnabled||isFirstRun,firstRun:isFirstRun})}
+ if(path==='/api/config'&&method==='GET'){if(!env.AUTH_KV)return json({allowRegistration:false,firstRun:false,encryptionReady:false,bootstrapReady:false});const isFirstRun=await firstRun(env),registrationEnabled=String(env.ALLOW_REGISTRATION).toLowerCase()==='true',bootstrapReady=validUser(env.INITIAL_ADMIN_USERNAME)&&typeof env.INITIAL_ADMIN_TOKEN==='string'&&env.INITIAL_ADMIN_TOKEN.length>=32&&env.INITIAL_ADMIN_TOKEN.length<=256;let encryptionReady=false;try{await encryptionKey(env);encryptionReady=true}catch{}return json({allowRegistration:encryptionReady&&(registrationEnabled||(isFirstRun&&bootstrapReady)),firstRun:isFirstRun,firstRunReady:isFirstRun&&bootstrapReady&&encryptionReady,encryptionReady,bootstrapReady,initialAdminUsername:isFirstRun?env.INITIAL_ADMIN_USERNAME||'':''})}
  if(path==='/api/health'&&method==='GET'){
   if(!env.AUTH_KV)return json({ok:false,worker:'ok',kv:'missing',code:'KV_BINDING_MISSING'},503);
   try{await env.AUTH_KV.get('system:health');return json({ok:true,worker:'ok',kv:'ok'})}
   catch(err){console.error('health KV check failed',err);return json({ok:false,worker:'ok',kv:'error',code:'KV_ACCESS_ERROR'},503)}
  }
  if(path.startsWith('/api/')&&!env.AUTH_KV)return json({error:'KV binding AUTH_KV 未加载。请确认 Pages 绑定并重新部署。',code:'KV_BINDING_MISSING'},503);
+ if(path.startsWith('/api/')&&!['/api/time','/api/config','/api/health'].includes(path)){try{await encryptionKey(env)}catch{return json({error:'缺少有效的 ENCRYPTION_KEY；请在部署环境配置 32 字节密钥，并确认其与已有存储密钥一致。',code:'ENCRYPTION_KEY_REQUIRED'},503)}}
  if(path==='/api/register'&&method==='POST'){
   let initialSetup=false;try{initialSetup=await firstRun(env)}catch(err){console.error('initial setup check failed',err);return json({error:'无法检查首次设置状态。',code:'INITIAL_SETUP_CHECK_FAILED'},500)}
   if(String(env.ALLOW_REGISTRATION).toLowerCase()!=='true'&&!initialSetup)return json({error:'当前已关闭注册，请联系管理员开启。',code:'REGISTRATION_CLOSED'},403);
+  const registrationLimit=await registrationRateLimited(req,env);if(registrationLimit.limited)return json({error:'注册尝试过多，请稍后重试。',code:'REGISTRATION_RATE_LIMITED'},429,{'retry-after':String(registrationLimit.wait)});await recordLoginFailure(registrationLimit.key,env);
   let stage='request';
   try{
-   let input;try{input=await req.json()}catch{return json({error:'请求内容不是有效 JSON。'},400)}
-   const {username,password,passwordConfirm}=input||{};
+   let input;try{input=await readJson(req)}catch(err){return invalidJsonResponse(err)}
+   const {username,password,passwordConfirm,bootstrapToken}=input||{};
    if(!validUser(username)||typeof password!=='string'||password.length<12||password.length>256)return json({error:'用户名至少 3 位；密码须为 12 至 256 个字符。'},400);
    if(passwordConfirm!==password)return json({error:'两次输入的密码不一致。',code:'PASSWORD_CONFIRM_MISMATCH'},400);
+   if(initialSetup){const expectedUser=env.INITIAL_ADMIN_USERNAME,expectedToken=env.INITIAL_ADMIN_TOKEN;if(!validUser(expectedUser)||typeof expectedToken!=='string'||expectedToken.length<32||expectedToken.length>256)return json({error:'首次注册尚未配置管理员用户名和初始化令牌。',code:'BOOTSTRAP_CONFIG_REQUIRED'},503);if(username.toLowerCase()!==expectedUser.toLowerCase()||typeof bootstrapToken!=='string'||bootstrapToken.length<32||bootstrapToken.length>256||!constantEqual(enc.encode(bootstrapToken),enc.encode(expectedToken)))return json({error:'管理员用户名或初始化令牌不正确。',code:'BOOTSTRAP_CREDENTIALS_INVALID'},403)}
    const key=userKey(username);stage='user_lookup';
    if(await env.AUTH_KV.get(key))return json({error:'该用户名已注册。'},409);
    stage='password_hash';const salt=random(16),iterations=PASSWORD_HASH_ITERATIONS,hash=await derive(password,salt,iterations);
@@ -72,37 +78,37 @@ async function route(req,env){const url=new URL(req.url),path=url.pathname,metho
   }catch(err){console.error('registration failed at '+stage,err);const detail=stage==='password_hash'&&err?.name?'_'+String(err.name).replace(/[^A-Za-z]/g,'').toUpperCase():'';return json({error:'注册步骤失败，请将错误代码提供给维护者。',code:'REGISTER_'+stage.toUpperCase()+detail},500)}
  }
  if(path==='/api/login'&&method==='POST'){
-  let input;try{input=await req.json()}catch{return json({error:'请求内容不是有效 JSON。'},400)}
+  let input;try{input=await readJson(req)}catch(err){return invalidJsonResponse(err)}
   const {username,password}=input||{};if(!validUser(username)||typeof password!=='string'||password.length<12||password.length>256)return json({error:'请输入有效用户名和 12 至 256 个字符的密码。'},400);
   const limit=await loginRateLimited(req,env);if(limit.limited)return json({error:'登录尝试过多，请稍后重试。',code:'LOGIN_RATE_LIMITED'},429,{'retry-after':String(limit.wait)});
   const record=await env.AUTH_KV.get(userKey(username),'json');if(!record||!constantEqual(unb64(record.hash),unb64(await derive(password,unb64(record.salt),record.iterations||310000)))){await recordLoginFailure(limit.key,env);return json({error:'用户名或密码错误。'},401)}
   await env.AUTH_KV.delete(limit.key);return login(username,env);
  }
- if((path==='/api/webdav/backup'||path==='/api/webdav/restore')&&method==='POST'){
+ if((path==='/api/storage/transfer'||path==='/api/webdav/backup'||path==='/api/webdav/restore')&&method==='POST'){
   const s=await session(req,env);if(!s)return json({error:'登录已失效，请重新登录。'},401);
-  let input;try{input=await req.json()}catch{return json({error:'请求内容不是有效 JSON。'},400)}
-  if(typeof input.url!=='string'||typeof input.username!=='string'||typeof input.password!=='string')return json({error:'请填写 WebDAV 地址和凭据。'},400);
-  const target=validWebDavUrl(input.url);if(!target)return json({error:'WebDAV 地址须为公网 HTTPS 主机，不能嵌入凭据或使用 IP 字面地址、本机/私有网络主机。'},400);
-  const auth=btoa(String.fromCharCode(...new TextEncoder().encode(input.username+':'+input.password))),headers={authorization:'Basic '+auth};
-  if(path==='/api/webdav/backup'){
-   if(!input.blob||input.blob.format!=='tw-au-backup-v1'||typeof input.blob.data!=='string'||input.blob.data.length>500000)return json({error:'备份文件格式无效或过大。'},400);
-   headers['content-type']='application/json';const response=await fetch(target.href,{method:'PUT',headers,body:JSON.stringify(input.blob),redirect:'manual'});
-   return response.ok?json({ok:true}):json({error:`WebDAV 上传失败（HTTP ${response.status}）。409 通常表示父目录不存在或服务端拒绝 PUT；请检查地址和写入权限。`},502);
-  }
-  const response=await fetch(target.href,{method:'GET',headers,redirect:'manual'});if(!response.ok)return json({error:`WebDAV 下载失败（HTTP ${response.status}）。`},502);
-  const length=Number(response.headers.get('content-length')||0);if(length>500000)return json({error:'备份文件过大。'},413);const text=await response.text();if(text.length>500000)return json({error:'备份文件过大。'},413);
-  let blob;try{blob=JSON.parse(text)}catch{return json({error:'WebDAV 文件不是有效的 JSON 备份。'},400)}if(!blob||blob.format!=='tw-au-backup-v1'||typeof blob.data!=='string')return json({error:'文件不是本验证器的加密备份。'},400);return json({blob});
+  let input;try{input=await readJson(req)}catch(err){return invalidJsonResponse(err)}
+  const action=path==='/api/webdav/restore'?'restore':path==='/api/webdav/backup'?'backup':input.action;
+  let source=input.source;
+  if(!source&&typeof input.url==='string')source={id:'legacy',name:'WebDAV',type:'webdav',url:input.url,username:input.username,password:input.password};
+  if(!source||!['backup','restore','test'].includes(action))return json({error:'存储源请求无效。'},400);
+  if(action==='backup'&&(!input.blob||input.blob.format!=='tw-au-backup-v1'||typeof input.blob.data!=='string'||input.blob.data.length>500000))return json({error:'备份文件格式无效或过大。'},400);
+  try{
+   if(action==='test')return json(await testStorageSource(source,value=>!!validWebDavUrl(value)));
+   const result=await transferStorageSource(source,action,input.blob,value=>!!validWebDavUrl(value));
+   if(result.remoteRef&&source.id){const key='webdav:'+s.username,stored=await env.AUTH_KV.get(key,'json');if(stored){const settings=await unseal(env,stored),item=settings.destinations?.find(d=>d.id===source.id);if(item){item.remoteRef=result.remoteRef;await env.AUTH_KV.put(key,JSON.stringify(await seal(env,settings)))}}}
+   return json(result);
+  }catch(err){return json({error:err?.message||'存储源请求失败。'},502)}
  }
- if(path==='/api/webdav/settings'){
+ if((path==='/api/webdav/settings'||path==='/api/storage/settings')){
   const s=await session(req,env);if(!s)return json({error:'登录已失效，请重新登录。'},401);const key='webdav:'+s.username;
   if(method==='GET'){const stored=await env.AUTH_KV.get(key,'json');return json({settings:stored?await unseal(env,stored):null})}
   if(method==='DELETE'){await env.AUTH_KV.delete(key);return json({ok:true})}
   if(method==='PUT'){
-   let settings;try{settings=await req.json()}catch{return json({error:'请求内容不是有效 JSON。'},400)}
-   const destinations=Array.isArray(settings?.destinations)?settings.destinations:[{url:settings?.url,username:settings?.username,password:settings?.password}];
-   if(destinations.length<1||destinations.length>2||typeof settings?.backupPassword!=='string'||settings.backupPassword.length<12||settings.backupPassword.length>256)return json({error:'WebDAV 配置无效：需设置 1 至 2 个目标及至少 12 位备份密码。'},400);
-   for(const destination of destinations){if(!destination||typeof destination.url!=='string'||typeof destination.username!=='string'||typeof destination.password!=='string'||destination.url.length>2000||destination.username.length>300||destination.password.length>1000)return json({error:'WebDAV 目标配置无效。'},400);if(!validWebDavUrl(destination.url))return json({error:'每个 WebDAV 目标都必须使用公网 HTTPS 地址，不能嵌入凭据或使用 IP 字面地址、本机/私有网络主机。'},400)}
-   const normalized={destinations:destinations.map(d=>({url:d.url,username:d.username,password:d.password})),backupPassword:settings.backupPassword,enabled:settings.enabled!==false};
+   let settings;try{settings=await readJson(req)}catch(err){return invalidJsonResponse(err)}
+   let destinations=Array.isArray(settings?.destinations)?settings.destinations:(settings?.url?[{id:'legacy',name:'WebDAV',type:'webdav',url:settings.url,username:settings.username,password:settings.password}]:[]);
+   if(typeof settings?.backupPassword!=='string'||settings.backupPassword.length<12||settings.backupPassword.length>256)return json({error:'备份加密密码需为 12 至 256 个字符。'},400);
+   const ids=new Set();for(const destination of destinations){const error=validateStorageSource(destination,value=>!!validWebDavUrl(value));if(error)return json({error},400);if(typeof destination.id!=='string'||!destination.id||destination.id.length>128||ids.has(destination.id))return json({error:'存储源 ID 无效或重复。'},400);ids.add(destination.id)}
+   const normalized={destinations,backupPassword:settings.backupPassword,enabled:settings.enabled!==false};
    await env.AUTH_KV.put(key,JSON.stringify(await seal(env,normalized)));return json({ok:true})
   }
   return json({error:'不支持的请求方法。'},405)
@@ -114,7 +120,7 @@ async function route(req,env){const url=new URL(req.url),path=url.pathname,metho
   const key='accounts:'+s.username;
   if(path==='/api/accounts/delete'&&method==='POST'){
    let stage='request';try{
-    let input;try{input=await req.json()}catch{return json({error:'请求内容不是有效 JSON。'},400)}
+    let input;try{input=await readJson(req)}catch(err){return invalidJsonResponse(err)}
     if(!Number.isInteger(input?.index)||input.index<0||typeof input.password!=='string'||!input.account||typeof input.account.secret!=='string')return json({error:'删除请求格式无效。'},400);
     stage='password_check';const limit=await loginRateLimited(req,env);if(limit.limited)return json({error:'验证尝试过多，请稍后重试。',code:'DELETE_RATE_LIMITED'},429,{'retry-after':String(limit.wait)});const record=await env.AUTH_KV.get(userKey(s.username),'json');if(!record||!constantEqual(unb64(record.hash),unb64(await derive(input.password,unb64(record.salt),record.iterations||310000)))){await recordLoginFailure(limit.key,env);return json({error:'密码不正确，未删除账户。',code:'DELETE_PASSWORD_INVALID'},403)}await env.AUTH_KV.delete(limit.key);
     stage='account_load';const encrypted=await env.AUTH_KV.get(key,'json'),list=encrypted?await unseal(env,encrypted):[];
@@ -125,9 +131,9 @@ async function route(req,env){const url=new URL(req.url),path=url.pathname,metho
   if(path==='/api/accounts'&&method==='GET'){const encrypted=await env.AUTH_KV.get(key,'json');return json({accounts:encrypted?await unseal(env,encrypted):[]})}
   if(path==='/api/accounts'&&method==='PUT'){
    let stage='request';try{
-    let input;try{input=await req.json()}catch{return json({error:'请求内容不是有效 JSON。'},400)}
+    let input;try{input=await readJson(req)}catch(err){return invalidJsonResponse(err)}
     const {accounts,password}=input||{};stage='validation';if(!Array.isArray(accounts)||accounts.length>100)return json({error:'账户数据格式不正确（最多 100 个）。'},400);
-    for(const a of accounts)if(!a||typeof a.issuer!=='string'||typeof a.account!=='string'||typeof a.secret!=='string'||!/^[A-Z2-7]+=*$/i.test(a.secret)||a.secret.length>256)return json({error:'账户内容无效。'},400);
+    for(const a of accounts)if(!validAccount(a))return json({error:'账户内容无效：请检查名称、Base32 密钥、位数和刷新周期。'},400);
     stage='existing_load';const stored=await env.AUTH_KV.get(key,'json'),previous=stored?await unseal(env,stored):[];
     if(removesAccounts(previous,accounts)){stage='password_check';if(typeof password!=='string')return json({error:'删除账户前请验证登录密码。',code:'DELETE_PASSWORD_REQUIRED'},403);const limit=await loginRateLimited(req,env);if(limit.limited)return json({error:'验证尝试过多，请稍后重试。',code:'DELETE_RATE_LIMITED'},429,{'retry-after':String(limit.wait)});const user=await env.AUTH_KV.get(userKey(s.username),'json');if(!user||!constantEqual(unb64(user.hash),unb64(await derive(password,unb64(user.salt),user.iterations||310000)))){await recordLoginFailure(limit.key,env);return json({error:'密码不正确，账户未更改。',code:'DELETE_PASSWORD_INVALID'},403)}await env.AUTH_KV.delete(limit.key)}
     stage='encryption';const encrypted=JSON.stringify(await seal(env,accounts));stage='kv_write';await env.AUTH_KV.put(key,encrypted);return json({ok:true});
