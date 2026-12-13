@@ -51,7 +51,8 @@ if [[ "$MODE" == "--system" ]]; then
   install -d -o "$SERVICE" -g "$SERVICE" -m 0700 "$STATE_DIR" "$STATE_DIR/kv"
 else
     mkdir -p "$APP_DIR"
-    install -d -m 0700 "$STATE_DIR" "$STATE_DIR/kv" "$(dirname "$ENV_FILE")"
+    install -d -m 0700 "$STATE_DIR" "$STATE_DIR/kv"
+    mkdir -p "$(dirname "$ENV_FILE")"
     if (( ! MANAGED_MODE )); then install -d -m 0700 "$(dirname "$SERVICE_FILE")"; fi
     cp -a "$TMP_DIR/source/." "$APP_DIR/"
 fi
