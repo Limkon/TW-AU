@@ -5,7 +5,7 @@ import { Readable } from 'node:stream';
 import { resolveClientIp } from './client-ip.js';
 import worker from './worker.js';
 
-const port = Number(process.env.PORT || 3000);
+const port = Number(process.env.PORT || 8100);
 const host = process.env.HOST || '0.0.0.0';
 const dataDir = resolve(process.env.DATA_DIR || './data/kv');
 const indexFile = resolve('./index.html');

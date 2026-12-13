@@ -24,10 +24,10 @@ curl -fsSL https://raw.githubusercontent.com/Limkon/TW-AU/master/install.sh | ba
 node -e "console.log('ENCRYPTION_KEY='+require('node:crypto').randomBytes(32).toString('base64url'))"
 node -e "console.log('INITIAL_ADMIN_TOKEN='+require('node:crypto').randomBytes(32).toString('base64url'))"
 # 在受保护的环境文件中设置两条生成值，并设置 INITIAL_ADMIN_USERNAME=admin
-ALLOW_REGISTRATION=false PORT=3000 npm start
+ALLOW_REGISTRATION=false PORT=8100 npm start
 ```
 
-默认监听 `0.0.0.0:3000`，在 `http://服务器:3000` 提供网页与 API。生产环境请配置 HTTPS 反向代理（会话 Cookie 使用 `Secure`），并确保代理正确转发请求。首次部署必须先配置 `ENCRYPTION_KEY`（32 字节随机密钥的 base64url 编码）、`INITIAL_ADMIN_USERNAME` 和 `INITIAL_ADMIN_TOKEN`（至少 32 个字符的随机令牌），登录页才会开放管理员初始化；初始用户名固定为配置值，创建账户时还需输入初始化令牌。密钥与令牌应作为环境变量/Secret 保存，不要提交到 Git。已有部署若 KV 中已存在 `system:encryption-key`，可暂不设置 `ENCRYPTION_KEY` 继续使用旧密钥；若设置，必须与现有密钥完全一致。密钥变更会使已加密账户和备份设置无法读取。首个管理员创建成功后，建议移除初始化令牌。后续注册默认关闭；需额外开放注册时设置 `ALLOW_REGISTRATION=true`。可通过 `PORT`、`HOST`、`DATA_DIR` 环境变量指定端口、监听地址和数据目录。Node.js 服务位于反向代理后时，可用 `TRUST_PROXY_IPS` 明确列出可信代理的 IP（逗号分隔）；只有 TCP 对端匹配时才采用 `X-Forwarded-For` 最右侧有效 IP。仅在应用端口无法被不可信来源直接访问、且代理会正确覆盖或追加该头时启用。默认不信任转发头。
+默认监听 `0.0.0.0:8100`，在 `http://服务器:8100` 提供网页与 API。生产环境请配置 HTTPS 反向代理（会话 Cookie 使用 `Secure`），并确保代理正确转发请求。首次部署必须先配置 `ENCRYPTION_KEY`（32 字节随机密钥的 base64url 编码）、`INITIAL_ADMIN_USERNAME` 和 `INITIAL_ADMIN_TOKEN`（至少 32 个字符的随机令牌），登录页才会开放管理员初始化；初始用户名固定为配置值，创建账户时还需输入初始化令牌。密钥与令牌应作为环境变量/Secret 保存，不要提交到 Git。已有部署若 KV 中已存在 `system:encryption-key`，可暂不设置 `ENCRYPTION_KEY` 继续使用旧密钥；若设置，必须与现有密钥完全一致。密钥变更会使已加密账户和备份设置无法读取。首个管理员创建成功后，建议移除初始化令牌。后续注册默认关闭；需额外开放注册时设置 `ALLOW_REGISTRATION=true`。默认端口为 `8100`；已有安装如配置文件中仍是旧默认 `PORT=3000`，重新运行安装脚本会迁移到 `8100`，自定义端口不会被改动。手动部署请自行将环境文件中的 `PORT` 改为 `8100` 并重启服务。也可通过 `PORT`、`HOST`、`DATA_DIR` 环境变量指定端口、监听地址和数据目录。Node.js 服务位于反向代理后时，可用 `TRUST_PROXY_IPS` 明确列出可信代理的 IP（逗号分隔）；只有 TCP 对端匹配时才采用 `X-Forwarded-For` 最右侧有效 IP。仅在应用端口无法被不可信来源直接访问、且代理会正确覆盖或追加该头时启用。默认不信任转发头。
 
 Node 适配器使用文件系统实现存储接口：默认写入 `./data/kv/`，每个存储项以独立文件原子更新，可跨进程重启保留。请把该目录放在持久磁盘并纳入备份，限制系统用户权限；它包含密钥、用户资料和加密数据。建议只运行一个服务实例共享该目录；多实例/水平扩容时改用共享数据库或 Cloudflare KV。多类型备份存储源和浏览器功能与 Pages 版一致。
 
