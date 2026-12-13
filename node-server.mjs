@@ -30,7 +30,9 @@ await loadLocalEnvironment();
 const port = Number(process.env.PORT || 8100);
 const host = process.env.HOST || '0.0.0.0';
 const dataDir = resolve(process.env.DATA_DIR || './data/kv');
-const indexFile = resolve(dirname(fileURLToPath(import.meta.url)), 'index.html');
+const appDir = dirname(fileURLToPath(import.meta.url));
+const indexFile = resolve(appDir, 'index.html');
+const idleSessionFile = resolve(appDir, 'idle-session.js');
 
 
 class FileKV {
@@ -84,10 +86,11 @@ const env = {
     async fetch(request) {
       const url = new URL(request.url);
       if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method Not Allowed', { status: 405 });
-      if (url.pathname !== '/' && url.pathname !== '/index.html') return new Response('Not Found', { status: 404 });
-      const html = await readFile(indexFile);
-      return new Response(request.method === 'HEAD' ? null : html, {
-        headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY' },
+      const isIdleSessionModule = url.pathname === '/idle-session.js';
+      if (!isIdleSessionModule && url.pathname !== '/' && url.pathname !== '/index.html') return new Response('Not Found', { status: 404 });
+      const asset = await readFile(isIdleSessionModule ? idleSessionFile : indexFile);
+      return new Response(request.method === 'HEAD' ? null : asset, {
+        headers: { 'content-type': isIdleSessionModule ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY' },
       });
     },
   },
