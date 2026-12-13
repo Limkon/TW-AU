@@ -50,7 +50,7 @@ async function session(req,env){const token=cookie(req);if(!token)return null;tr
 const secureCookie=(token,max)=>`sid=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${max}`;
 async function route(req,env){const url=new URL(req.url),path=url.pathname,method=req.method;
  if(path==='/api/time'&&method==='GET')return json({now:Date.now()});
- if(path==='/api/config'&&method==='GET'){if(!env.AUTH_KV)return json({allowRegistration:false,firstRun:false,encryptionReady:false,bootstrapReady:false});const isFirstRun=await firstRun(env),registrationEnabled=String(env.ALLOW_REGISTRATION).toLowerCase()==='true',bootstrapReady=typeof env.INITIAL_ADMIN_TOKEN==='string'&&env.INITIAL_ADMIN_TOKEN.length>=32&&env.INITIAL_ADMIN_TOKEN.length<=256;let encryptionReady=false;try{await encryptionKey(env);encryptionReady=true}catch{}return json({allowRegistration:encryptionReady&&(registrationEnabled||(isFirstRun&&bootstrapReady)),firstRun:isFirstRun,firstRunReady:isFirstRun&&bootstrapReady&&encryptionReady,encryptionReady,bootstrapReady,initialAdminUsername:isFirstRun?env.INITIAL_ADMIN_USERNAME||'':''})}
+ if(path==='/api/config'&&method==='GET'){if(!env.AUTH_KV)return json({allowRegistration:false,firstRun:false,encryptionReady:false,bootstrapReady:false});const isFirstRun=await firstRun(env),registrationEnabled=String(env.ALLOW_REGISTRATION).toLowerCase()==='true',bootstrapReady=true;let encryptionReady=false;try{await encryptionKey(env);encryptionReady=true}catch{}return json({allowRegistration:encryptionReady&&(registrationEnabled||(isFirstRun&&bootstrapReady)),firstRun:isFirstRun,firstRunReady:isFirstRun&&bootstrapReady&&encryptionReady,encryptionReady,bootstrapReady,initialAdminUsername:isFirstRun?env.INITIAL_ADMIN_USERNAME||'':''})}
  if(path==='/api/health'&&method==='GET'){
   if(!env.AUTH_KV)return json({ok:false,worker:'ok',kv:'missing',code:'KV_BINDING_MISSING'},503);
   try{await env.AUTH_KV.get('system:health');return json({ok:true,worker:'ok',kv:'ok'})}
@@ -65,10 +65,9 @@ async function route(req,env){const url=new URL(req.url),path=url.pathname,metho
   let stage='request';
   try{
    let input;try{input=await readJson(req)}catch(err){return invalidJsonResponse(err)}
-   const {username,password,passwordConfirm,bootstrapToken}=input||{};
+   const {username,password,passwordConfirm}=input||{};
    if(!validUser(username)||typeof password!=='string'||password.length<12||password.length>256)return json({error:'用户名至少 3 位；密码须为 12 至 256 个字符。'},400);
    if(passwordConfirm!==password)return json({error:'两次输入的密码不一致。',code:'PASSWORD_CONFIRM_MISMATCH'},400);
-   if(initialSetup){const expectedToken=env.INITIAL_ADMIN_TOKEN;if(typeof expectedToken!=='string'||expectedToken.length<32||expectedToken.length>256)return json({error:'首次注册尚未配置初始化令牌。',code:'BOOTSTRAP_CONFIG_REQUIRED'},503);if(typeof bootstrapToken!=='string'||bootstrapToken.length<32||bootstrapToken.length>256||!constantEqual(enc.encode(bootstrapToken),enc.encode(expectedToken)))return json({error:'初始化令牌不正确。',code:'BOOTSTRAP_CREDENTIALS_INVALID'},403)}
    const key=userKey(username);stage='user_lookup';
    if(await env.AUTH_KV.get(key))return json({error:'该用户名已注册。'},409);
    stage='password_hash';const salt=random(16),iterations=PASSWORD_HASH_ITERATIONS,hash=await derive(password,salt,iterations);
