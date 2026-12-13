@@ -22,43 +22,40 @@ const request = (path, method = 'GET', body, headers = {}) => new Request(`https
   headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
   ...(body === undefined ? {} : { body: JSON.stringify(body) }),
 });
-const bootstrapBody=(username,password,token)=>({username,password,passwordConfirm:password,bootstrapToken:token});
+const registrationBody = (username, password) => ({ username, password, passwordConfirm: password });
 
 test('fresh setup fails closed without a stable encryption key', async () => {
   const kv = new MemoryKV(), env = makeEnv(kv);
   const config = await worker.fetch(request('/api/config'), env);
   assert.equal((await config.json()).encryptionReady, false);
-  const response = await worker.fetch(request('/api/register', 'POST', bootstrapBody('admin','long-secure-password','T'.repeat(43))), env);
+  const response = await worker.fetch(request('/api/register', 'POST', registrationBody('admin','long-secure-password')), env);
   assert.equal(response.status, 503);
   assert.equal(kv.items.has('user:admin'), false);
 });
 
-test('first administrator may choose a username; generated bootstrap token gates first registration', async () => {
+test('first administrator may choose a username without entering the configured bootstrap token', async () => {
   const kv = new MemoryKV(), key = randomBytes(32).toString('base64url'), token = randomBytes(32).toString('base64url');
   const env = makeEnv(kv, { ENCRYPTION_KEY: key, INITIAL_ADMIN_TOKEN: token });
   const config = await (await worker.fetch(request('/api/config'), env)).json();
   assert.equal(config.firstRunReady, true);
-  const wrongToken = await worker.fetch(request('/api/register', 'POST', bootstrapBody('my-own-name','long-secure-password','W'.repeat(43))), env);
-  assert.equal(wrongToken.status, 403);
-  const created = await worker.fetch(request('/api/register', 'POST', bootstrapBody('my-own-name','long-secure-password',token)), env);
+  const created = await worker.fetch(request('/api/register', 'POST', registrationBody('my-own-name','long-secure-password')), env);
   assert.equal(created.status, 200);
   assert.ok(created.headers.get('set-cookie')?.includes('HttpOnly'));
   assert.equal(kv.items.has('user:my-own-name'), true);
   assert.equal(kv.items.get('system:owner'), 'my-own-name');
-  const secondClaim = await worker.fetch(request('/api/register', 'POST', bootstrapBody('another-name','long-secure-password',token)), env);
+  const secondClaim = await worker.fetch(request('/api/register', 'POST', registrationBody('another-name','long-secure-password')), env);
   assert.equal(secondClaim.status, 403);
   assert.equal(kv.items.has('user:another-name'), false);
 });
 
-test('registration endpoint rate limits repeated bootstrap attempts', async () => {
-  const kv = new MemoryKV(), key = randomBytes(32).toString('base64url'), token = randomBytes(32).toString('base64url');
-  const env = makeEnv(kv, { ENCRYPTION_KEY: key, INITIAL_ADMIN_TOKEN: token });
-  for (let i=0;i<10;i++) {
-    const response = await worker.fetch(request('/api/register','POST',bootstrapBody('admin','long-secure-password','X'.repeat(43))),env);
-    assert.equal(response.status,403);
-  }
-  const limited = await worker.fetch(request('/api/register','POST',bootstrapBody('admin','long-secure-password','X'.repeat(43))),env);
-  assert.equal(limited.status,429);
+test('first account setup does not require a bootstrap token in deployment configuration', async () => {
+  const kv = new MemoryKV(), key = randomBytes(32).toString('base64url');
+  const env = makeEnv(kv, { ENCRYPTION_KEY: key });
+  const config = await (await worker.fetch(request('/api/config'), env)).json();
+  assert.equal(config.bootstrapReady, true);
+  assert.equal(config.firstRunReady, true);
+  const created = await worker.fetch(request('/api/register', 'POST', registrationBody('owner','long-secure-password')), env);
+  assert.equal(created.status, 200);
 });
 
 test('configured encryption key rotation is rejected', async () => {
