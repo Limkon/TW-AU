@@ -47,10 +47,7 @@ test('Node adapter serves assets and exercises authenticated API against file-ba
   const page = await fetch(base);
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-type'), /text\/html/);
-  const idleModule=await fetch(`${base}/idle-session.js`);
-  assert.equal(idleModule.status,200);
-  assert.match(idleModule.headers.get('content-type'),/javascript/);
-  assert.match(await idleModule.text(),/isIdleExpired/);
+  assert.equal((await fetch(`${base}/idle-session.js`)).status,404);
   const config = await (await fetch(`${base}/api/config`)).json();
   assert.equal(config.firstRun, true);
   assert.equal(config.encryptionReady, true);

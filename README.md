@@ -39,7 +39,7 @@ Node 适配器使用文件系统实现存储接口：默认写入 `./data/kv/`�
 
 ## Pages 拖放部署
 
-GitHub Actions 工作流 `.github/workflows/deploy-pages.yml` 在推送到 `master` 或手动运行时生成包含 `index.html`、`idle-session.js`、`_worker.js` 和 `_headers` 的 Artifact。下载并解压 `cloudflare-pages-package.zip`，把四个文件一起拖放到 Cloudflare Pages 的 **Upload assets**；不能遗漏 `idle-session.js`。
+GitHub Actions 工作流 `.github/workflows/deploy-pages.yml` 在推送到 `master` 或手动运行时生成包含 `index.html`、`_worker.js` 和 `_headers` 的 Artifact。下载并解压 `cloudflare-pages-package.zip`，把三个文件一起拖放到 Cloudflare Pages 的 **Upload assets**；不能只上传 HTML。
 
 Pages 项目 **Settings → Functions → Bindings** 中绑定 KV namespace：变量名 `AUTH_KV`。全新部署还须在 **Settings → Variables and Secrets** 配置 `ENCRYPTION_KEY`（Secret）。保存后重新部署，在登录页自选用户名和密码创建首个账户；首次注册无需配置或输入初始化令牌。已有部署若 KV 中已有 `system:encryption-key`，不必新设 `ENCRYPTION_KEY`；如果设置，必须与 KV 中现有密钥一致。之后在 **Settings → Variables and Secrets** 配置 `ALLOW_REGISTRATION`（默认关闭）：
 
