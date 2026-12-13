@@ -2,13 +2,14 @@ import { createServer } from 'node:http';
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { Readable } from 'node:stream';
+import { fileURLToPath } from 'node:url';
 import { resolveClientIp } from './client-ip.js';
 import worker from './worker.js';
 
 const port = Number(process.env.PORT || 8100);
 const host = process.env.HOST || '0.0.0.0';
 const dataDir = resolve(process.env.DATA_DIR || './data/kv');
-const indexFile = resolve('./index.html');
+const indexFile = resolve(dirname(fileURLToPath(import.meta.url)), 'index.html');
 
 
 class FileKV {
