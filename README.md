@@ -16,7 +16,7 @@ curl -fsSL https://raw.githubusercontent.com/Limkon/TW-AU/master/install.sh | su
 curl -fsSL https://raw.githubusercontent.com/Limkon/TW-AU/master/install.sh | bash -s -- --user
 ```
 
-系统级模式安装到 `/opt/tw-au`，创建专用系统用户并使用 `/etc/tw-au.env`。`--user` 模式安装到 `~/.local/share/tw-au/app`，数据位于 `~/.local/state/tw-au/kv`，配置位于 `~/.config/tw-au.env`，权限仅限当前用户；如果可用则创建并启动 `systemd --user` 服务，否则尝试以当前用户后台启动并写日志到状态目录。重复运行可更新程序，已有配置不会被覆盖。若服务器清理用户后台进程或不允许绑定端口，请使用主机商提供的 Node.js 应用管理器/进程管理器，并确认反向代理转发到配置的本机端口。生产环境仍需 HTTPS 反向代理。
+系统级模式安装到 `/opt/tw-au`，创建专用系统用户并使用 `/etc/tw-au.env`。`--user` 模式安装到 `~/.local/share/tw-au/app`，数据位于 `~/.local/state/tw-au/kv`，配置位于 `~/.config/tw-au.env`，权限仅限当前用户；如果可用则创建并启动 `systemd --user` 服务，否则尝试以当前用户后台启动并写日志到状态目录。重复运行可更新程序，已有自定义配置会保留；安装脚本会把旧默认 HOST=127.0.0.1 和 PORT=3000 迁移为 0.0.0.0 和 8100。若服务器清理用户后台进程或不允许绑定端口，请使用主机商提供的 Node.js 应用管理器/进程管理器，并确认反向代理转发到配置的本机端口。
 
 也可以不用 systemd 手动运行。项目提供无额外依赖的 Node.js 适配器，复用同一套登录、TOTP、备份存储源和 API 逻辑。要求 Node.js 20 或更高版本。首次使用时生成密钥和初始化令牌，将输出保存到仅管理员可读的环境文件；之后每次启动必须复用相同值：
 
@@ -27,7 +27,7 @@ node -e "console.log('INITIAL_ADMIN_TOKEN='+require('node:crypto').randomBytes(3
 ALLOW_REGISTRATION=false PORT=8100 npm start
 ```
 
-默认监听 `0.0.0.0:8100`，在 `http://服务器:8100` 提供网页与 API。生产环境请配置 HTTPS 反向代理（会话 Cookie 使用 `Secure`），并确保代理正确转发请求。首次部署必须先配置 `ENCRYPTION_KEY`（32 字节随机密钥的 base64url 编码）、`INITIAL_ADMIN_USERNAME` 和 `INITIAL_ADMIN_TOKEN`（至少 32 个字符的随机令牌），登录页才会开放管理员初始化；初始用户名固定为配置值，创建账户时还需输入初始化令牌。密钥与令牌应作为环境变量/Secret 保存，不要提交到 Git。已有部署若 KV 中已存在 `system:encryption-key`，可暂不设置 `ENCRYPTION_KEY` 继续使用旧密钥；若设置，必须与现有密钥完全一致。密钥变更会使已加密账户和备份设置无法读取。首个管理员创建成功后，建议移除初始化令牌。后续注册默认关闭；需额外开放注册时设置 `ALLOW_REGISTRATION=true`。默认端口为 `8100`；已有安装如配置文件中仍是旧默认 `PORT=3000`，重新运行安装脚本会迁移到 `8100`，自定义端口不会被改动。手动部署请自行将环境文件中的 `PORT` 改为 `8100` 并重启服务。也可通过 `PORT`、`HOST`、`DATA_DIR` 环境变量指定端口、监听地址和数据目录。Node.js 服务位于反向代理后时，可用 `TRUST_PROXY_IPS` 明确列出可信代理的 IP（逗号分隔）；只有 TCP 对端匹配时才采用 `X-Forwarded-For` 最右侧有效 IP。仅在应用端口无法被不可信来源直接访问、且代理会正确覆盖或追加该头时启用。默认不信任转发头。
+默认监听 `0.0.0.0:8100`，即所有网卡；能否从外网访问还取决于主机商防火墙和安全组是否开放 8100。会话 Cookie 使用 `Secure`，生产环境应通过 HTTPS 反向代理访问，不建议直接以 HTTP 暴露公网。反向代理可转发到 `http://127.0.0.1:8100`。首次部署必须先配置 `ENCRYPTION_KEY`（32 字节随机密钥的 base64url 编码）、`INITIAL_ADMIN_USERNAME` 和 `INITIAL_ADMIN_TOKEN`（至少 32 个字符的随机令牌），登录页才会开放管理员初始化；初始用户名固定为配置值，创建账户时还需输入初始化令牌。密钥与令牌应作为环境变量/Secret 保存，不要提交到 Git。已有部署若 KV 中已存在 `system:encryption-key`，可暂不设置 `ENCRYPTION_KEY` 继续使用旧密钥；若设置，必须与现有密钥完全一致。密钥变更会使已加密账户和备份设置无法读取。首个管理员创建成功后，建议移除初始化令牌。后续注册默认关闭；需额外开放注册时设置 `ALLOW_REGISTRATION=true`。默认端口为 `8100`；已有安装如配置文件中仍是旧默认 `PORT=3000` 或 `HOST=127.0.0.1`，重新运行安装脚本会分别迁移到 `8100` 和 `0.0.0.0`，自定义值不会被改动。手动部署请自行将环境文件中的 `PORT` 改为 `8100` 并重启服务。也可通过 `PORT`、`HOST`、`DATA_DIR` 环境变量指定端口、监听地址和数据目录。Node.js 服务位于反向代理后时，可用 `TRUST_PROXY_IPS` 明确列出可信代理的 IP（逗号分隔）；只有 TCP 对端匹配时才采用 `X-Forwarded-For` 最右侧有效 IP。仅在应用端口无法被不可信来源直接访问、且代理会正确覆盖或追加该头时启用。默认不信任转发头。
 
 Node 适配器使用文件系统实现存储接口：默认写入 `./data/kv/`，每个存储项以独立文件原子更新，可跨进程重启保留。请把该目录放在持久磁盘并纳入备份，限制系统用户权限；它包含密钥、用户资料和加密数据。建议只运行一个服务实例共享该目录；多实例/水平扩容时改用共享数据库或 Cloudflare KV。多类型备份存储源和浏览器功能与 Pages 版一致。
 
