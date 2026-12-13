@@ -30,11 +30,11 @@ curl -fsSL https://raw.githubusercontent.com/Limkon/TW-AU/master/install.sh | ba
 ```sh
 node -e "console.log('ENCRYPTION_KEY='+require('node:crypto').randomBytes(32).toString('base64url'))"
 node -e "console.log('INITIAL_ADMIN_TOKEN='+require('node:crypto').randomBytes(32).toString('base64url'))"
-# 在受保护的环境文件中设置两条生成值，并设置 INITIAL_ADMIN_USERNAME=admin
+# 在受保护的环境文件中设置两条生成值；INITIAL_ADMIN_USERNAME 可选，用于预填用户名
 ALLOW_REGISTRATION=false PORT=8100 npm start
 ```
 
-默认监听 `0.0.0.0:8100`，即所有网卡；能否从外网访问还取决于主机商防火墙和安全组是否开放 8100。会话 Cookie 使用 `Secure`，生产环境应通过 HTTPS 反向代理访问，不建议直接以 HTTP 暴露公网。反向代理可转发到 `http://127.0.0.1:8100`。首次部署必须先配置 `ENCRYPTION_KEY`（32 字节随机密钥的 base64url 编码）、`INITIAL_ADMIN_USERNAME` 和 `INITIAL_ADMIN_TOKEN`（至少 32 个字符的随机令牌），登录页才会开放管理员初始化；初始用户名固定为配置值，创建账户时还需输入初始化令牌。密钥与令牌应作为环境变量/Secret 保存，不要提交到 Git。已有部署若 KV 中已存在 `system:encryption-key`，可暂不设置 `ENCRYPTION_KEY` 继续使用旧密钥；若设置，必须与现有密钥完全一致。密钥变更会使已加密账户和备份设置无法读取。首个管理员创建成功后，建议移除初始化令牌。后续注册默认关闭；需额外开放注册时设置 `ALLOW_REGISTRATION=true`。默认端口为 `8100`；已有安装如配置文件中仍是旧默认 `PORT=3000` 或 `HOST=127.0.0.1`，重新运行安装脚本会分别迁移到 `8100` 和 `0.0.0.0`，自定义值不会被改动。手动部署请自行将环境文件中的 `PORT` 改为 `8100` 并重启服务。也可通过 `PORT`、`HOST`、`DATA_DIR` 环境变量指定端口、监听地址和数据目录。Node.js 服务位于反向代理后时，可用 `TRUST_PROXY_IPS` 明确列出可信代理的 IP（逗号分隔）；只有 TCP 对端匹配时才采用 `X-Forwarded-For` 最右侧有效 IP。仅在应用端口无法被不可信来源直接访问、且代理会正确覆盖或追加该头时启用。默认不信任转发头。
+默认监听 `0.0.0.0:8100`，即所有网卡；能否从外网访问还取决于主机商防火墙和安全组是否开放 8100。会话 Cookie 使用 `Secure`，生产环境应通过 HTTPS 反向代理访问，不建议直接以 HTTP 暴露公网。反向代理可转发到 `http://127.0.0.1:8100`。首次部署必须配置 `ENCRYPTION_KEY`（32 字节随机密钥的 base64url 编码）和 `INITIAL_ADMIN_TOKEN`（至少 32 个随机字符），登录页才会开放管理员初始化。Node 安装脚本会自动生成初始化令牌并在安装完成时显示；用户名可在页面自选，`INITIAL_ADMIN_USERNAME` 仅用于预填默认用户名。密钥与令牌应作为环境变量/Secret 保存，不要提交到 Git。已有部署若 KV 中已存在 `system:encryption-key`，可暂不设置 `ENCRYPTION_KEY` 继续使用旧密钥；若设置，必须与现有密钥完全一致。密钥变更会使已加密账户和备份设置无法读取。首个管理员创建成功后，建议移除初始化令牌。后续注册默认关闭；需额外开放注册时设置 `ALLOW_REGISTRATION=true`。默认端口为 `8100`；已有安装如配置文件中仍是旧默认 `PORT=3000` 或 `HOST=127.0.0.1`，重新运行安装脚本会分别迁移到 `8100` 和 `0.0.0.0`，自定义值不会被改动。手动部署请自行将环境文件中的 `PORT` 改为 `8100` 并重启服务。也可通过 `PORT`、`HOST`、`DATA_DIR` 环境变量指定端口、监听地址和数据目录。Node.js 服务位于反向代理后时，可用 `TRUST_PROXY_IPS` 明确列出可信代理的 IP（逗号分隔）；只有 TCP 对端匹配时才采用 `X-Forwarded-For` 最右侧有效 IP。仅在应用端口无法被不可信来源直接访问、且代理会正确覆盖或追加该头时启用。默认不信任转发头。
 
 Node 适配器使用文件系统实现存储接口：默认写入 `./data/kv/`，每个存储项以独立文件原子更新，可跨进程重启保留。请把该目录放在持久磁盘并纳入备份，限制系统用户权限；它包含密钥、用户资料和加密数据。建议只运行一个服务实例共享该目录；多实例/水平扩容时改用共享数据库或 Cloudflare KV。多类型备份存储源和浏览器功能与 Pages 版一致。
 
@@ -42,7 +42,7 @@ Node 适配器使用文件系统实现存储接口：默认写入 `./data/kv/`�
 
 GitHub Actions 工作流 `.github/workflows/deploy-pages.yml` 在推送到 `master` 或手动运行时生成包含 `index.html`、`_worker.js` 和 `_headers` 的 Artifact。下载并解压 `cloudflare-pages-package.zip`，把三个文件一起拖放到 Cloudflare Pages 的 **Upload assets**；不能只上传 HTML。
 
-Pages 项目 **Settings → Functions → Bindings** 中绑定 KV namespace：变量名 `AUTH_KV`。全新部署还须在 **Settings → Variables and Secrets** 配置 `ENCRYPTION_KEY`（Secret）、`INITIAL_ADMIN_TOKEN`（Secret，至少 32 个随机字符）和 `INITIAL_ADMIN_USERNAME`（普通变量，例如 `admin`）。可用 `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"` 生成随机值。保存后重新部署，再在登录页使用固定管理员用户名、初始化令牌和密码创建首个账户。创建成功后建议移除 `INITIAL_ADMIN_TOKEN`。已有部署若 KV 中已有 `system:encryption-key`，不必新设 `ENCRYPTION_KEY`；如果设置，必须与 KV 中现有密钥一致。之后在 **Settings → Variables and Secrets** 配置 `ALLOW_REGISTRATION`（默认关闭）：
+Pages 项目 **Settings → Functions → Bindings** 中绑定 KV namespace：变量名 `AUTH_KV`。全新部署还须在 **Settings → Variables and Secrets** 配置 `ENCRYPTION_KEY`（Secret）和 `INITIAL_ADMIN_TOKEN`（Secret，至少 32 个随机字符）。可用 `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"` 生成随机值。保存后重新部署，在登录页自选用户名、输入密码及初始化令牌创建首个账户。创建成功后建议移除 `INITIAL_ADMIN_TOKEN`。已有部署若 KV 中已有 `system:encryption-key`，不必新设 `ENCRYPTION_KEY`；如果设置，必须与 KV 中现有密钥一致。之后在 **Settings → Variables and Secrets** 配置 `ALLOW_REGISTRATION`（默认关闭）：
 
 - `false`：禁止新用户注册，但已有账户仍可登录。
 - `true`：允许初始账户之后的新用户注册；仅在确实需要时开启，使用后建议关闭并重新部署。
@@ -61,4 +61,4 @@ Pages 项目 **Settings → Functions → Bindings** 中绑定 KV namespace：�
 
 ## 数据与安全
 
-账户数据按用户名隔离，并使用 AES-GCM 加密；推荐使用稳定的 `ENCRYPTION_KEY` 部署 Secret，兼容旧部署时也可从应用存储读取已有密钥。Cloudflare Pages 使用绑定的 KV namespace，Node.js 使用 `DATA_DIR` 指定的本地目录。登录使用 HttpOnly、Secure、SameSite=Strict 签名 Cookie，不为每个会话单独存储服务端记录；登录错误和注册请求分别按客户端 IP 限制为每 15 分钟最多 10 次，超限返回 HTTP 429。Cloudflare KV 的分布式计数在并发请求下属于尽力限速，不能替代边缘 WAF/速率规则。首次注册另受初始化令牌与固定管理员用户名约束。登录账户添加 TOTP 项后会同步写回部署存储；删除单项或通过恢复备份移除已有账户，必须再次输入当前登录密码验证。TOTP 密钥属于敏感信息，建议备份数据目录或限制 KV namespace 的访问权限。
+账户数据按用户名隔离，并使用 AES-GCM 加密；推荐使用稳定的 `ENCRYPTION_KEY` 部署 Secret，兼容旧部署时也可从应用存储读取已有密钥。Cloudflare Pages 使用绑定的 KV namespace，Node.js 使用 `DATA_DIR` 指定的本地目录。登录使用 HttpOnly、Secure、SameSite=Strict 签名 Cookie，不为每个会话单独存储服务端记录；登录错误和注册请求分别按客户端 IP 限制为每 15 分钟最多 10 次，超限返回 HTTP 429。Cloudflare KV 的分布式计数在并发请求下属于尽力限速，不能替代边缘 WAF/速率规则。首次注册受一次性初始化令牌约束，用户名由管理员自行选择。登录账户添加 TOTP 项后会同步写回部署存储；删除单项或通过恢复备份移除已有账户，必须再次输入当前登录密码验证。TOTP 密钥属于敏感信息，建议备份数据目录或限制 KV namespace 的访问权限。

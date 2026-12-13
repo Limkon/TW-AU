@@ -97,6 +97,7 @@ if ! grep -q '^ENCRYPTION_KEY=' "$ENV_FILE"; then
   if [[ ! -f "$DATA_DIR_VALUE/$KEY_FILE" ]]; then printf 'ENCRYPTION_KEY=%s\n' "$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')" >> "$ENV_FILE"; fi
 fi
 chmod 0600 "$ENV_FILE"
+INITIAL_ADMIN_TOKEN_VALUE="$(sed -n 's/^INITIAL_ADMIN_TOKEN=//p' "$ENV_FILE" | tail -n 1)"
 
 if [[ "$MODE" == "--system" ]]; then
   cat > "$SERVICE_FILE" <<EOF
@@ -132,7 +133,8 @@ EOF
 监听地址：0.0.0.0:8100（所有网卡）
 持久数据：$STATE_DIR/kv
 配置文件：$ENV_FILE
-首次访问时使用用户名 admin，并从 $ENV_FILE 读取 INITIAL_ADMIN_TOKEN。
+首个管理员用户名可在页面自选。
+初始化令牌（请勿分享）：$INITIAL_ADMIN_TOKEN_VALUE
 EOF
 else
   if (( MANAGED_MODE )); then
@@ -150,7 +152,8 @@ else
 持久数据：$STATE_DIR/kv
 配置文件：$ENV_FILE
 请在托管平台使用 npm start 启动；环境变量会从配置文件自动加载。
-首次创建管理员时，初始化令牌从 $ENV_FILE 读取。
+首个管理员用户名可在页面自选。
+初始化令牌（请勿分享）：$INITIAL_ADMIN_TOKEN_VALUE
 EOF
   else
     cat > "$SERVICE_FILE" <<EOF
@@ -191,7 +194,8 @@ EOF
 监听地址：0.0.0.0:8100（所有网卡）
 持久数据：$STATE_DIR/kv
 配置文件：$ENV_FILE
-首次访问时使用用户名 admin，并从 $ENV_FILE 读取 INITIAL_ADMIN_TOKEN。
+首个管理员用户名可在页面自选。
+初始化令牌（请勿分享）：$INITIAL_ADMIN_TOKEN_VALUE
 生产环境请让已有反向代理转发到 127.0.0.1:8100；如端口被占用，请编辑配置文件中的 PORT 后重新安装/重启。
 EOF
   fi
