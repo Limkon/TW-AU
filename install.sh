@@ -36,6 +36,7 @@ case "$MODE" in
     ;;
   *) fail "用法：install.sh [--system|--user-managed|--user-service]（默认根据权限选择系统级或当前目录托管模式）" ;;
 esac
+printf '安装目标目录：%s\n' "$APP_DIR"
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
@@ -50,10 +51,9 @@ if [[ "$MODE" == "--system" ]]; then
   chown -R root:root "$APP_DIR"
   install -d -o "$SERVICE" -g "$SERVICE" -m 0700 "$STATE_DIR" "$STATE_DIR/kv"
 else
-    mkdir -p "$APP_DIR"
-    install -d -m 0700 "$STATE_DIR" "$STATE_DIR/kv"
-    mkdir -p "$(dirname "$ENV_FILE")"
-    if (( ! MANAGED_MODE )); then install -d -m 0700 "$(dirname "$SERVICE_FILE")"; fi
+    mkdir -p "$APP_DIR" "$STATE_DIR/kv" "$(dirname "$ENV_FILE")"
+    chmod 0700 "$STATE_DIR" "$STATE_DIR/kv"
+    if (( ! MANAGED_MODE )); then mkdir -p "$(dirname "$SERVICE_FILE")"; chmod 0700 "$(dirname "$SERVICE_FILE")"; fi
     cp -a "$TMP_DIR/source/." "$APP_DIR/"
 fi
 
