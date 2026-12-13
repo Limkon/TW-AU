@@ -48,7 +48,7 @@ if [[ ! -f "$ENV_FILE" ]]; then
   ENCRYPTION_KEY="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')"
   INITIAL_ADMIN_TOKEN="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')"
   cat > "$ENV_FILE" <<EOF
-HOST=127.0.0.1
+HOST=0.0.0.0
 PORT=8100
 DATA_DIR=$STATE_DIR/kv
 ALLOW_REGISTRATION=false
@@ -60,8 +60,9 @@ EOF
   chmod 0600 "$ENV_FILE"
 fi
 [[ -w "$ENV_FILE" ]] || fail "配置文件不可写：$ENV_FILE"
-# Migrate the installer's previous default while preserving any custom port.
+# Migrate prior installer defaults while preserving any custom bind address or port.
 if grep -qx 'PORT=3000' "$ENV_FILE"; then sed -i 's/^PORT=3000$/PORT=8100/' "$ENV_FILE"; fi
+if grep -qx 'HOST=127.0.0.1' "$ENV_FILE"; then sed -i 's/^HOST=127\.0\.0\.1$/HOST=0.0.0.0/' "$ENV_FILE"; fi
 if ! grep -q '^INITIAL_ADMIN_USERNAME=' "$ENV_FILE"; then printf '\nINITIAL_ADMIN_USERNAME=admin\n' >> "$ENV_FILE"; fi
 if ! grep -q '^INITIAL_ADMIN_TOKEN=' "$ENV_FILE"; then printf 'INITIAL_ADMIN_TOKEN=%s\n' "$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')" >> "$ENV_FILE"; fi
 if ! grep -q '^ENCRYPTION_KEY=' "$ENV_FILE"; then
@@ -103,7 +104,7 @@ EOF
   cat <<EOF
 系统级安装完成。
 服务：systemctl status $SERVICE
-本机地址：http://127.0.0.1:8100
+监听地址：0.0.0.0:8100（所有网卡）
 持久数据：$STATE_DIR/kv
 配置文件：$ENV_FILE
 首次访问时使用用户名 admin，并从 $ENV_FILE 读取 INITIAL_ADMIN_TOKEN。
@@ -144,7 +145,7 @@ EOF
   cat <<EOF
 无 root 用户级安装完成。
 应用：$APP_DIR
-本机地址：http://127.0.0.1:8100
+监听地址：0.0.0.0:8100（所有网卡）
 持久数据：$STATE_DIR/kv
 配置文件：$ENV_FILE
 首次访问时使用用户名 admin，并从 $ENV_FILE 读取 INITIAL_ADMIN_TOKEN。
