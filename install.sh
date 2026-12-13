@@ -24,8 +24,12 @@ case "$MODE" in
     ;;
   --user)
     [[ -n "${HOME:-}" && -d "$HOME" ]] || fail "无法确定当前用户的 HOME 目录。"
-    if (( MANAGED_MODE )); then APP_DIR="$(pwd -P)"; else APP_DIR="$HOME/.local/share/tw-au/app"; fi
-    STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/tw-au"; ENV_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/tw-au.env"; SERVICE_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/tw-au.service"
+    if (( MANAGED_MODE )); then
+      APP_DIR="$(pwd -P)"; STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/tw-au"; ENV_FILE="$APP_DIR/.tw-au.env"
+    else
+      APP_DIR="$HOME/.local/share/tw-au/app"; STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/tw-au"; ENV_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/tw-au.env"
+    fi
+    SERVICE_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/tw-au.service"
     ;;
   *) fail "用法：install.sh [--system|--user]" ;;
 esac
@@ -44,10 +48,23 @@ if [[ "$MODE" == "--system" ]]; then
   install -d -o "$SERVICE" -g "$SERVICE" -m 0700 "$STATE_DIR" "$STATE_DIR/kv"
 else
     mkdir -p "$APP_DIR"
-    install -d -m 0700 "$STATE_DIR" "$STATE_DIR/kv" "$(dirname "$ENV_FILE")" "$(dirname "$SERVICE_FILE")"
+    install -d -m 0700 "$STATE_DIR" "$STATE_DIR/kv" "$(dirname "$ENV_FILE")"
+    if (( ! MANAGED_MODE )); then install -d -m 0700 "$(dirname "$SERVICE_FILE")"; fi
     cp -a "$TMP_DIR/source/." "$APP_DIR/"
 fi
 
+if (( MANAGED_MODE )); then
+  LEGACY_ENV_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/tw-au.env"
+  if [[ ! -f "$ENV_FILE" && -f "$LEGACY_ENV_FILE" ]]; then cp -p "$LEGACY_ENV_FILE" "$ENV_FILE"; fi
+  if [[ -f "$ENV_FILE" && -f "$LEGACY_ENV_FILE" ]] && cmp -s "$ENV_FILE" "$LEGACY_ENV_FILE"; then rm -f "$LEGACY_ENV_FILE"; fi
+  LEGACY_UNIT="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$SERVICE.service"
+  if [[ -f "$LEGACY_UNIT" ]]; then
+    if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then systemctl --user disable --now "$SERVICE" >/dev/null 2>&1 || true; fi
+    rm -f "$LEGACY_UNIT"
+    rmdir "$(dirname "$LEGACY_UNIT")" "$(dirname "$(dirname "$LEGACY_UNIT")")" 2>/dev/null || true
+  fi
+  rmdir "${XDG_CONFIG_HOME:-$HOME/.config}" 2>/dev/null || true
+fi
 if [[ ! -f "$ENV_FILE" ]]; then
   ENCRYPTION_KEY="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')"
   INITIAL_ADMIN_TOKEN="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')"
