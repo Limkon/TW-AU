@@ -54,7 +54,7 @@ else
     mkdir -p "$APP_DIR" "$STATE_DIR/kv" "$(dirname "$ENV_FILE")"
     chmod 0700 "$STATE_DIR" "$STATE_DIR/kv"
     if (( ! MANAGED_MODE )); then mkdir -p "$(dirname "$SERVICE_FILE")"; chmod 0700 "$(dirname "$SERVICE_FILE")"; fi
-    cp -a "$TMP_DIR/source/." "$APP_DIR/"
+    cp -R "$TMP_DIR/source/." "$APP_DIR/"
 fi
 
 if (( MANAGED_MODE )); then
