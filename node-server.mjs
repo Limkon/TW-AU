@@ -1,10 +1,27 @@
 import { createServer } from 'node:http';
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
+import { homedir } from 'node:os';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { resolveClientIp } from './client-ip.js';
 import worker from './worker.js';
+
+async function loadLocalEnvironment() {
+  const configPath = process.env.TW_AU_ENV_FILE || resolve(process.env.XDG_CONFIG_HOME || resolve(process.env.HOME || homedir(), '.config'), 'tw-au.env');
+  let contents;
+  try { contents = await readFile(configPath, 'utf8'); }
+  catch (error) { if (error.code === 'ENOENT') return; throw error; }
+  const allowed = new Set(['HOST','PORT','DATA_DIR','ENCRYPTION_KEY','INITIAL_ADMIN_USERNAME','INITIAL_ADMIN_TOKEN','SESSION_DAYS','ALLOW_REGISTRATION','TRUST_PROXY_IPS']);
+  for (const line of contents.split(/\r?\n/)) {
+    const match = line.match(/^\s*([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*$/);
+    if (!match || !allowed.has(match[1]) || process.env[match[1]] !== undefined) continue;
+    let value = match[2];
+    if (value.length >= 2 && ((value[0] === '"' && value.at(-1) === '"') || (value[0] === "'" && value.at(-1) === "'"))) value = value.slice(1, -1);
+    process.env[match[1]] = value;
+  }
+}
+await loadLocalEnvironment();
 
 const port = Number(process.env.PORT || 8100);
 const host = process.env.HOST || '0.0.0.0';
