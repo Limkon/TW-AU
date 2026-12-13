@@ -2,5 +2,11 @@ node_modules/
 data/
 dist/
 .wrangler/
+.tw-au.env
+.tw-au.env.*
+.env
+.env.*
+!.env.example
 cloudflare-pages-package.zip
 cloudflare-pages-upload.zip
+tw-au-backup-*.json

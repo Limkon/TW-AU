@@ -180,7 +180,7 @@ EOF
     else
       PID_FILE="$STATE_DIR/tw-au.pid"
       if [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then kill "$(cat "$PID_FILE")"; fi
-      nohup bash -c 'set -a; . "$1"; cd "$4"; exec "$2" "$3"' _ "$ENV_FILE" "$NODE_BIN" "$APP_DIR/node-server.mjs" "$APP_DIR" >> "$STATE_DIR/tw-au.log" 2>&1 &
+      nohup bash -c 'cd "$2"; exec "$1" "$3"' _ "$NODE_BIN" "$APP_DIR" "$APP_DIR/node-server.mjs" >> "$STATE_DIR/tw-au.log" 2>&1 &
       echo $! > "$PID_FILE"
       echo "当前用户未启用 systemd 用户服务，已在后台启动（PID $(cat "$PID_FILE")）。日志：$STATE_DIR/tw-au.log"
       echo "停止服务：kill $(cat "$PID_FILE")；再次运行 --user 安装命令可更新并重启。"

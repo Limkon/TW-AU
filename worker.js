@@ -12,6 +12,8 @@ const sameAccount=(a,b)=>a&&b&&a.issuer===b.issuer&&a.account===b.account&&a.sec
 const validAccount=a=>a&&typeof a.issuer==='string'&&a.issuer.length<=80&&typeof a.account==='string'&&a.account.length<=120&&typeof a.secret==='string'&&a.secret.length>=16&&a.secret.length<=256&&/^[A-Z2-7]+=*$/i.test(a.secret)&&Number.isInteger(a.digits??6)&&(a.digits??6)>=6&&(a.digits??6)<=10&&Number.isInteger(a.period??30)&&(a.period??30)>=1&&(a.period??30)<=300;
 function removesAccounts(previous,next){const remaining=next.slice();for(const old of previous){const index=remaining.findIndex(item=>sameAccount(old,item));if(index<0)return true;remaining.splice(index,1)}return false}
 async function firstRun(env){if(await env.AUTH_KV.get('system:owner'))return false;const existing=await env.AUTH_KV.list({prefix:'user:',limit:1});return !existing?.keys?.length}
+let bootstrapRegistrationTail=Promise.resolve();
+async function lockBootstrapRegistration(){const previous=bootstrapRegistrationTail;let release;bootstrapRegistrationTail=new Promise(resolve=>{release=resolve});await previous;return release}
 const PASSWORD_HASH_ITERATIONS=100000;
 async function derive(password,salt,iterations=PASSWORD_HASH_ITERATIONS){const key=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);return b64(await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations,hash:'SHA-256'},key,256))}
 const userKey=u=>'user:'+u.toLowerCase();
@@ -59,7 +61,8 @@ async function route(req,env){const url=new URL(req.url),path=url.pathname,metho
  if(path.startsWith('/api/')&&!env.AUTH_KV)return json({error:'KV binding AUTH_KV 未加载。请确认 Pages 绑定并重新部署。',code:'KV_BINDING_MISSING'},503);
  if(path.startsWith('/api/')&&!['/api/time','/api/config','/api/health'].includes(path)){try{await encryptionKey(env)}catch{return json({error:'缺少有效的 ENCRYPTION_KEY；请在部署环境配置 32 字节密钥，并确认其与已有存储密钥一致。',code:'ENCRYPTION_KEY_REQUIRED'},503)}}
  if(path==='/api/register'&&method==='POST'){
-  let initialSetup=false;try{initialSetup=await firstRun(env)}catch(err){console.error('initial setup check failed',err);return json({error:'无法检查首次设置状态。',code:'INITIAL_SETUP_CHECK_FAILED'},500)}
+  let initialSetup=false,releaseBootstrap;try{initialSetup=await firstRun(env);if(initialSetup){releaseBootstrap=await lockBootstrapRegistration();initialSetup=await firstRun(env)}}catch(err){releaseBootstrap?.();console.error('initial setup check failed',err);return json({error:'无法检查首次设置状态。',code:'INITIAL_SETUP_CHECK_FAILED'},500)}
+  try{
   if(String(env.ALLOW_REGISTRATION).toLowerCase()!=='true'&&!initialSetup)return json({error:'当前已关闭注册，请联系管理员开启。',code:'REGISTRATION_CLOSED'},403);
   const registrationLimit=await registrationRateLimited(req,env);if(registrationLimit.limited)return json({error:'注册尝试过多，请稍后重试。',code:'REGISTRATION_RATE_LIMITED'},429,{'retry-after':String(registrationLimit.wait)});await recordLoginFailure(registrationLimit.key,env);
   let stage='request';
@@ -75,12 +78,13 @@ async function route(req,env){const url=new URL(req.url),path=url.pathname,metho
    if(initialSetup){stage='owner_mark';await env.AUTH_KV.put('system:owner',username.toLowerCase())}
    stage='session_create';return await login(username,env);
   }catch(err){console.error('registration failed at '+stage,err);const detail=stage==='password_hash'&&err?.name?'_'+String(err.name).replace(/[^A-Za-z]/g,'').toUpperCase():'';return json({error:'注册步骤失败，请将错误代码提供给维护者。',code:'REGISTER_'+stage.toUpperCase()+detail},500)}
+  }finally{releaseBootstrap?.()}
  }
  if(path==='/api/login'&&method==='POST'){
   let input;try{input=await readJson(req)}catch(err){return invalidJsonResponse(err)}
   const {username,password}=input||{};if(!validUser(username)||typeof password!=='string'||password.length<12||password.length>256)return json({error:'请输入有效用户名和 12 至 256 个字符的密码。'},400);
   const limit=await loginRateLimited(req,env);if(limit.limited)return json({error:'登录尝试过多，请稍后重试。',code:'LOGIN_RATE_LIMITED'},429,{'retry-after':String(limit.wait)});
-  const record=await env.AUTH_KV.get(userKey(username),'json');if(!record||!constantEqual(unb64(record.hash),unb64(await derive(password,unb64(record.salt),record.iterations||310000)))){await recordLoginFailure(limit.key,env);return json({error:'用户名或密码错误。'},401)}
+  const record=await env.AUTH_KV.get(userKey(username),'json');let passwordMatches=false;if(record&&typeof record.salt==='string'&&typeof record.hash==='string'){try{const salt=unb64(record.salt),hash=unb64(record.hash),iterations=record.iterations??310000;if(salt.length===16&&hash.length===32&&Number.isInteger(iterations)&&iterations>=100000&&iterations<=1000000)passwordMatches=constantEqual(hash,unb64(await derive(password,salt,iterations)))}catch{passwordMatches=false}}if(!passwordMatches){await recordLoginFailure(limit.key,env);return json({error:'用户名或密码错误。'},401)}
   await env.AUTH_KV.delete(limit.key);return login(username,env);
  }
  if((path==='/api/storage/transfer'||path==='/api/webdav/backup'||path==='/api/webdav/restore')&&method==='POST'){
@@ -91,6 +95,7 @@ async function route(req,env){const url=new URL(req.url),path=url.pathname,metho
   if(!source&&typeof input.url==='string')source={id:'legacy',name:'WebDAV',type:'webdav',url:input.url,username:input.username,password:input.password};
   if(!source||!['backup','restore','test'].includes(action))return json({error:'存储源请求无效。'},400);
   if(action==='backup'&&(!input.blob||input.blob.format!=='tw-au-backup-v1'||typeof input.blob.data!=='string'||input.blob.data.length>500000))return json({error:'备份文件格式无效或过大。'},400);
+  const validation=validateStorageSource(source,value=>!!validWebDavUrl(value));if(validation)return json({error:validation},400);
   try{
    if(action==='test')return json(await testStorageSource(source,value=>!!validWebDavUrl(value)));
    const result=await transferStorageSource(source,action,input.blob,value=>!!validWebDavUrl(value));
