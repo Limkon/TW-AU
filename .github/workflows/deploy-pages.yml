@@ -34,7 +34,7 @@ jobs:
           set -euo pipefail
           rm -rf dist
           mkdir -p dist
-          cp index.html idle-session.js dist/
+          cp index.html dist/
           npx --yes esbuild@0.25.0 worker.js --bundle --outfile=dist/_worker.js --format=esm --platform=browser --target=esnext
           cat > dist/_headers <<'EOF'
           /*
