@@ -5,6 +5,8 @@ umask 077
 REPO="https://codeload.github.com/Limkon/TW-AU/tar.gz/refs/heads/master"
 SERVICE="tw-au"
 MODE="${1:---system}"
+MANAGED_MODE=0
+if [[ "$MODE" == "--user-managed" ]]; then MODE="--user"; MANAGED_MODE=1; fi
 fail() { echo "安装失败：$*" >&2; exit 1; }
 [[ "$(uname -s)" == Linux ]] || fail "此脚本仅支持 Linux。"
 command -v node >/dev/null || fail "未检测到 Node.js。请先安装 Node.js 20 或更高版本。"
@@ -22,7 +24,8 @@ case "$MODE" in
     ;;
   --user)
     [[ -n "${HOME:-}" && -d "$HOME" ]] || fail "无法确定当前用户的 HOME 目录。"
-    APP_DIR="$HOME/.local/share/tw-au/app"; STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/tw-au"; ENV_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/tw-au.env"; SERVICE_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/tw-au.service"
+    if (( MANAGED_MODE )); then APP_DIR="$(pwd -P)"; else APP_DIR="$HOME/.local/share/tw-au/app"; fi
+    STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/tw-au"; ENV_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/tw-au.env"; SERVICE_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/tw-au.service"
     ;;
   *) fail "用法：install.sh [--system|--user]" ;;
 esac
@@ -40,8 +43,9 @@ if [[ "$MODE" == "--system" ]]; then
   chown -R root:root "$APP_DIR"
   install -d -o "$SERVICE" -g "$SERVICE" -m 0700 "$STATE_DIR" "$STATE_DIR/kv"
 else
-  install -d -m 0700 "$APP_DIR" "$STATE_DIR" "$STATE_DIR/kv" "$(dirname "$ENV_FILE")" "$(dirname "$SERVICE_FILE")"
-  cp -a "$TMP_DIR/source/." "$APP_DIR/"
+    mkdir -p "$APP_DIR"
+    install -d -m 0700 "$STATE_DIR" "$STATE_DIR/kv" "$(dirname "$ENV_FILE")" "$(dirname "$SERVICE_FILE")"
+    cp -a "$TMP_DIR/source/." "$APP_DIR/"
 fi
 
 if [[ ! -f "$ENV_FILE" ]]; then
@@ -110,7 +114,25 @@ EOF
 首次访问时使用用户名 admin，并从 $ENV_FILE 读取 INITIAL_ADMIN_TOKEN。
 EOF
 else
-  cat > "$SERVICE_FILE" <<EOF
+  if (( MANAGED_MODE )); then
+    PID_FILE="$STATE_DIR/tw-au.pid"
+    if [[ -f "$PID_FILE" ]]; then
+      OLD_PID="$(cat "$PID_FILE")"
+      if [[ "$OLD_PID" =~ ^[0-9]+$ ]] && kill -0 "$OLD_PID" 2>/dev/null && ps -p "$OLD_PID" -o args= | grep -q 'node-server.mjs'; then
+        kill "$OLD_PID" || true
+        echo "已停止安装器启动的后台服务（PID $OLD_PID），避免与托管平台重复占用端口。"
+      fi
+    fi
+    cat <<EOF
+托管平台安装完成（未启动独立后台进程）。
+应用目录：$APP_DIR
+持久数据：$STATE_DIR/kv
+配置文件：$ENV_FILE
+请在托管平台使用 npm start 启动；环境变量会从配置文件自动加载。
+首次创建管理员时，初始化令牌从 $ENV_FILE 读取。
+EOF
+  else
+    cat > "$SERVICE_FILE" <<EOF
 [Unit]
 Description=TW-AU TOTP Authenticator (user service)
 After=network.target
@@ -127,22 +149,22 @@ UMask=0077
 [Install]
 WantedBy=default.target
 EOF
-  chmod 0600 "$SERVICE_FILE"
-  USER_SYSTEMD=0
-  if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then USER_SYSTEMD=1; fi
-  if (( USER_SYSTEMD )); then
-    systemctl --user daemon-reload
-    systemctl --user enable --now "$SERVICE"
-    echo "已用 systemd --user 启动：systemctl --user status $SERVICE"
-  else
-    PID_FILE="$STATE_DIR/tw-au.pid"
-    if [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then kill "$(cat "$PID_FILE")"; fi
-    nohup bash -c 'set -a; . "$1"; cd "$4"; exec "$2" "$3"' _ "$ENV_FILE" "$NODE_BIN" "$APP_DIR/node-server.mjs" "$APP_DIR" >> "$STATE_DIR/tw-au.log" 2>&1 &
-    echo $! > "$PID_FILE"
-    echo "当前用户未启用 systemd 用户服务，已在后台启动（PID $(cat "$PID_FILE")）。日志：$STATE_DIR/tw-au.log"
-    echo "停止服务：kill $(cat "$PID_FILE")；再次运行 --user 安装命令可更新并重启。"
-  fi
-  cat <<EOF
+    chmod 0600 "$SERVICE_FILE"
+    USER_SYSTEMD=0
+    if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then USER_SYSTEMD=1; fi
+    if (( USER_SYSTEMD )); then
+      systemctl --user daemon-reload
+      systemctl --user enable --now "$SERVICE"
+      echo "已用 systemd --user 启动：systemctl --user status $SERVICE"
+    else
+      PID_FILE="$STATE_DIR/tw-au.pid"
+      if [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then kill "$(cat "$PID_FILE")"; fi
+      nohup bash -c 'set -a; . "$1"; cd "$4"; exec "$2" "$3"' _ "$ENV_FILE" "$NODE_BIN" "$APP_DIR/node-server.mjs" "$APP_DIR" >> "$STATE_DIR/tw-au.log" 2>&1 &
+      echo $! > "$PID_FILE"
+      echo "当前用户未启用 systemd 用户服务，已在后台启动（PID $(cat "$PID_FILE")）。日志：$STATE_DIR/tw-au.log"
+      echo "停止服务：kill $(cat "$PID_FILE")；再次运行 --user 安装命令可更新并重启。"
+    fi
+    cat <<EOF
 无 root 用户级安装完成。
 应用：$APP_DIR
 监听地址：0.0.0.0:8100（所有网卡）
@@ -151,4 +173,5 @@ EOF
 首次访问时使用用户名 admin，并从 $ENV_FILE 读取 INITIAL_ADMIN_TOKEN。
 生产环境请让已有反向代理转发到 127.0.0.1:8100；如端口被占用，请编辑配置文件中的 PORT 后重新安装/重启。
 EOF
+  fi
 fi
