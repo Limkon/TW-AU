@@ -78,6 +78,10 @@ test('login, session, account save/delete and logout API paths enforce authentic
   assert.equal((await worker.fetch(request('/api/accounts','PUT',{accounts:[account]},{cookie:loginCookie}),env)).status,200);
   const denied=await worker.fetch(request('/api/accounts/delete','POST',{index:0,password:'wrong-password',account},{cookie:loginCookie}),env);
   assert.equal(denied.status,403);
+  const userRecord=JSON.parse(kv.items.get('user:api-owner'));userRecord.iterations=999999999;await kv.put('user:api-owner',JSON.stringify(userRecord));
+  const badHashParams=await worker.fetch(request('/api/accounts/delete','POST',{index:0,password:'long-secure-password',account},{cookie:loginCookie}),env);
+  assert.equal(badHashParams.status,403);
+  userRecord.iterations=100000;await kv.put('user:api-owner',JSON.stringify(userRecord));
   const deleted=await worker.fetch(request('/api/accounts/delete','POST',{index:0,password:'long-secure-password',account},{cookie:loginCookie}),env);
   assert.equal(deleted.status,200);
   const logout=await worker.fetch(request('/api/logout','POST',{}, {cookie:loginCookie}),env);
@@ -119,6 +123,8 @@ test('registration validates input, duplicate usernames and optional open regist
   assert.equal(duplicate.status,409);
   const second = await worker.fetch(request('/api/register','POST',registrationBody('another-user','long-secure-password')),env);
   assert.equal(second.status,200);
+  const duplicateRace=await Promise.all([1,2].map(()=>worker.fetch(request('/api/register','POST',registrationBody('race-user','long-secure-password')),env)));
+  assert.deepEqual(duplicateRace.map(response=>response.status).sort(),[200,409]);
 });
 
 test('registration and login rate limits, malformed JSON, and unknown API paths are handled', async () => {
@@ -161,7 +167,7 @@ test('storage settings and transfer endpoints enforce authentication and validat
 test('WebDAV URL validation blocks private targets and accepts a valid public hostname', async () => {
   const kv=new MemoryKV(),env=makeEnv(kv,{ENCRYPTION_KEY:randomBytes(32).toString('base64url')});
   const registration=await worker.fetch(request('/api/register','POST',registrationBody('url-owner','long-secure-password')),env),cookie=registration.headers.get('set-cookie').split(';')[0];
-  const invalidUrls=['http://dav.example.com','https://localhost/','https://foo.local/','https://10.1.2.3/','https://127.0.0.1/','https://172.16.0.2/','https://192.168.1.2/','https://100.64.0.1/','https://198.18.0.1/','https://[::1]/','https://dav.example.com/?x=1','https://user:pass@dav.example.com/'];
+  const invalidUrls=['http://dav.example.com','https://localhost/','https://localhost./','https://localhost../','https://foo.local/','https://10.1.2.3/','https://127.0.0.1/','https://172.16.0.2/','https://192.168.1.2/','https://100.64.0.1/','https://198.18.0.1/','https://[::1]/','https://dav.example.com/?x=1','https://user:pass@dav.example.com/'];
   for (let i=0;i<invalidUrls.length;i++) {
     const source={id:`bad-${i}`,name:'Invalid',type:'webdav',url:invalidUrls[i],username:'u',password:'p'};
     assert.equal((await worker.fetch(request('/api/storage/settings','PUT',{destinations:[source],backupPassword:'long-secure-password'},{cookie}),env)).status,400,invalidUrls[i]);

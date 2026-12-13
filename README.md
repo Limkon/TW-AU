@@ -39,7 +39,7 @@ Node 适配器使用文件系统实现存储接口：默认写入 `./data/kv/`�
 
 ## Pages 拖放部署
 
-GitHub Actions 工作流 `.github/workflows/deploy-pages.yml` 在推送到 `master` 或手动运行时生成包含 `index.html`、`_worker.js` 和 `_headers` 的 Artifact。下载并解压 `cloudflare-pages-package.zip`，把三个文件一起拖放到 Cloudflare Pages 的 **Upload assets**；不能只上传 HTML。
+GitHub Actions 工作流 `.github/workflows/deploy-pages.yml` 在推送到 `master` 或手动运行时生成包含 `index.html`、`idle-session.js`、`_worker.js` 和 `_headers` 的 Artifact。下载并解压 `cloudflare-pages-package.zip`，把四个文件一起拖放到 Cloudflare Pages 的 **Upload assets**；不能遗漏 `idle-session.js`。
 
 Pages 项目 **Settings → Functions → Bindings** 中绑定 KV namespace：变量名 `AUTH_KV`。全新部署还须在 **Settings → Variables and Secrets** 配置 `ENCRYPTION_KEY`（Secret）。保存后重新部署，在登录页自选用户名和密码创建首个账户；首次注册无需配置或输入初始化令牌。已有部署若 KV 中已有 `system:encryption-key`，不必新设 `ENCRYPTION_KEY`；如果设置，必须与 KV 中现有密钥一致。之后在 **Settings → Variables and Secrets** 配置 `ALLOW_REGISTRATION`（默认关闭）：
 
@@ -50,13 +50,13 @@ Pages 项目 **Settings → Functions → Bindings** 中绑定 KV namespace：�
 
 ## 加密备份与存储源
 
-登录后打开 **备份/恢复**，可添加任意数量的 WebDAV、S3 对象存储、Telegram Bot 或 Cloudflare R2 存储源；列表中可编辑、启用/停用或删除来源。S3 支持自定义 HTTPS Endpoint、Region、Bucket、对象前缀和访问密钥；Cloudflare R2 采用 S3 API 与 Account ID。WebDAV 使用 HTTPS 目录或 `.json` 文件地址及各自凭据；Telegram 使用 Bot Token 与 Chat ID。所有副本使用同一个至少 12 位的加密密码。备份在浏览器使用 PBKDF2-SHA-256 + AES-GCM 加密后上传，也可加密下载为本地 JSON 文件；可从任一存储源或本地文件恢复。恢复/解密均需使用创建备份时相同的备份密码。自动备份会尝试所有启用的来源并报告部分失败。WebDAV 地址、S3 Endpoint 必须是公网 HTTPS 地址，禁止嵌入 URL 凭据及 IP/本机/私有网络主机。Cloudflare R2 和兼容 S3 的对象存储依赖服务商支持标准 S3 SigV4、PUT/GET 和所需 Bucket 权限。多个来源提供冗余，不会增强加密强度；请妥善保管共同备份密码和存储凭据。
+登录后打开 **备份/恢复**，可添加任意数量的 WebDAV、S3 对象存储、Telegram Bot 或 Cloudflare R2 存储源；列表中可编辑、启用/停用或删除来源。S3 支持自定义 HTTPS Endpoint、Region、Bucket、对象前缀和访问密钥；Cloudflare R2 采用 S3 API 与 Account ID。WebDAV 使用 HTTPS 目录或 `.json` 文件地址及各自凭据；Telegram 使用 Bot Token 与 Chat ID。所有副本使用同一个至少 12 位的加密密码。备份在浏览器使用 PBKDF2-SHA-256 + AES-GCM 加密后上传，也可加密下载为本地 JSON 文件；可从任一存储源或本地文件恢复。恢复/解密均需使用创建备份时相同的备份密码。自动备份会尝试所有启用的来源并报告部分失败。WebDAV 地址、S3 Endpoint 必须是公网 HTTPS 地址，禁止嵌入 URL 凭据及 IP/本机/私有网络主机。当前会拦截常见的私网主机名和 IP 字面量，但不会将自定义域名解析后固定到公网 IP；Node 部署不要让不可信用户配置存储源，并建议用防火墙限制应用出站网络。Cloudflare R2 和兼容 S3 的对象存储依赖服务商支持标准 S3 SigV4、PUT/GET 和所需 Bucket 权限。多个来源提供冗余，不会增强加密强度；请妥善保管共同备份密码和存储凭据。
 
 保存存储源并开启自动备份后，所有来源配置及凭据、共用备份密码会用应用 AES-GCM 密钥加密后保存到当前部署的应用存储中。Cloudflare Pages 部署将这些设置和密钥放在绑定的 KV namespace；Node.js 部署则写入本地数据目录。后续登录会自动读取，账户变更后自动备份；无需换浏览器重新输入。可在备份面板删除已保存的设置。拥有对应存储读取权限的运维人员也可取得应用密钥并解密这些设置。备份密码遗失后无法解密任何存储源中的备份；请妥善保管备份密码和各存储服务凭据。存储源数量不设应用级上限，实际可保存数量仍受部署平台的配置存储容量约束。
 
 ## 页面防窥（非系统级防截屏）
 
-每个账户的验证码默认隐藏；桌面端单击或触屏轻触对应账户卡片时，只显示该账户验证码 5 秒，随后自动隐藏。切换标签页或窗口失焦时也会立即隐藏。页面闲置 5 分钟后自动退出会话并要求重新登录；同一浏览器中的其他标签页也会同步锁定，刷新页面不会绕过锁定。网页无法阻止操作系统、浏览器扩展、远程桌面或外部设备截取屏幕；验证码在页面处于前台时仍可能被截图读取。
+每个账户的验证码默认隐藏；桌面端单击或触屏轻触对应账户卡片时，只显示该账户验证码 5 秒，随后自动隐藏。切换标签页或窗口失焦时也会立即隐藏。页面连续 5 分钟无操作（包括关闭页面期间）后自动退出会话并要求重新登录；同一浏览器中的其他标签页也会同步锁定，刷新或重新打开页面不会绕过锁定。网页无法阻止操作系统、浏览器扩展、远程桌面或外部设备截取屏幕；验证码在页面处于前台时仍可能被截图读取。
 
 ## 数据与安全
 
