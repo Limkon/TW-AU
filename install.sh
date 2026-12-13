@@ -4,9 +4,12 @@ umask 077
 
 REPO="https://codeload.github.com/Limkon/TW-AU/tar.gz/refs/heads/master"
 SERVICE="tw-au"
-MODE="${1:---system}"
+if [[ $# -gt 0 ]]; then MODE="$1"; elif [[ ${EUID:-$(id -u)} -eq 0 ]]; then MODE="--system"; else MODE="--user-managed"; fi
 MANAGED_MODE=0
-if [[ "$MODE" == "--user-managed" ]]; then MODE="--user"; MANAGED_MODE=1; fi
+case "$MODE" in
+  --user|--user-managed) MODE="--user"; MANAGED_MODE=1 ;;
+  --user-service) MODE="--user" ;;
+esac
 fail() { echo "安装失败：$*" >&2; exit 1; }
 [[ "$(uname -s)" == Linux ]] || fail "此脚本仅支持 Linux。"
 command -v node >/dev/null || fail "未检测到 Node.js。请先安装 Node.js 20 或更高版本。"
@@ -18,7 +21,7 @@ NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])')"
 
 case "$MODE" in
   --system)
-    [[ ${EUID:-$(id -u)} -eq 0 ]] || fail "系统级安装需要 root。无 root 权限请运行：curl -fsSL https://raw.githubusercontent.com/Limkon/TW-AU/master/install.sh | bash -s -- --user"
+    [[ ${EUID:-$(id -u)} -eq 0 ]] || fail "系统级安装需要 root。无 root 权限可直接运行安装脚本，或指定 --user-managed。"
     command -v systemctl >/dev/null || fail "系统未使用 systemd；请使用 --user 模式。"
     APP_DIR="/opt/tw-au"; STATE_DIR="/var/lib/tw-au"; ENV_FILE="/etc/tw-au.env"; SERVICE_FILE="/etc/systemd/system/tw-au.service"
     ;;
@@ -31,7 +34,7 @@ case "$MODE" in
     fi
     SERVICE_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/tw-au.service"
     ;;
-  *) fail "用法：install.sh [--system|--user]" ;;
+  *) fail "用法：install.sh [--system|--user-managed|--user-service]（默认根据权限选择系统级或当前目录托管模式）" ;;
 esac
 
 TMP_DIR="$(mktemp -d)"

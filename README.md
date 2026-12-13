@@ -10,19 +10,20 @@
 curl -fsSL https://raw.githubusercontent.com/Limkon/TW-AU/master/install.sh | sudo bash
 ```
 
-没有 root 权限的普通账号可安装到自己的 home 目录，无需 sudo：
+没有 root 权限时，直接在希望放置项目文件的当前目录运行安装脚本即可；脚本会根据权限自动选用托管模式，不要求固定用户名或路径：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Limkon/TW-AU/master/install.sh | bash -s -- --user
+curl -fsSL https://raw.githubusercontent.com/Limkon/TW-AU/master/install.sh | bash
 ```
 
-若使用 Alwaysdata 等托管面板管理 Node.js 网站，可在目标目录（例如 `/home/xio`）运行托管安装模式。它把项目文件和 `.tw-au.env` 配置文件直接放在当前目录，不创建 `~/.config` 目录，也不启动第二个后台进程；面板可用 `npm start` 启动：
+也可显式指定托管模式：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Limkon/TW-AU/master/install.sh | bash -s -- --user-managed
 ```
 
-系统级模式安装到 `/opt/tw-au`，创建专用系统用户并使用 `/etc/tw-au.env`。`--user` 模式安装到 `~/.local/share/tw-au/app`，数据位于 `~/.local/state/tw-au/kv`，配置位于 `~/.config/tw-au.env`，权限仅限当前用户；Node 适配器启动时会优先读取应用目录中的 `.tw-au.env`，再回退到 `~/.config/tw-au.env`；仅补充运行环境中尚未设置的变量，因此托管面板可直接运行 `npm start`，无需手工复制密钥。平台注入的 `HOST` 和 `PORT` 优先保留。如果可用则创建并启动 `systemd --user` 服务，否则尝试以当前用户后台启动并写日志到状态目录。重复运行可更新程序，已有自定义配置会保留；安装脚本会把旧默认 HOST=127.0.0.1 和 PORT=3000 迁移为 0.0.0.0 和 8100。若服务器清理用户后台进程或不允许绑定端口，请使用主机商提供的 Node.js 应用管理器/进程管理器，并确认反向代理转发到配置的本机端口。
+例如在 `/home/xio` 执行，项目源码和 `.tw-au.env` 就放在 `/home/xio`；托管模式不创建 `~/.config`，也不启动第二个后台进程，面板直接运行 `npm start` 即可。持久数据保存在用户状态目录。若希望传统用户级后台服务安装到 XDG 目录，请使用 `--user-service`。
+系统级模式安装到 `/opt/tw-au`，创建专用系统用户并使用 `/etc/tw-au.env`。传统 `--user-service` 模式安装到 `~/.local/share/tw-au/app`，使用 `~/.config/tw-au.env` 和 `~/.local/state/tw-au/kv`；Node 适配器会优先读取应用目录中的 `.tw-au.env`，再回退到 XDG 配置文件，并保留面板注入的 `HOST`、`PORT`。
 
 也可以不用 systemd 手动运行。项目提供无额外依赖的 Node.js 适配器，复用同一套登录、TOTP、备份存储源和 API 逻辑。要求 Node.js 20 或更高版本。首次使用时生成密钥和初始化令牌，将输出保存到仅管理员可读的环境文件；之后每次启动必须复用相同值：
 
