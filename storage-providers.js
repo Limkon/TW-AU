@@ -73,8 +73,22 @@ export async function transferStorageSource(source, action, blob, isPublicHttps)
   if(source.type==='webdav') {
     const target=new URL(source.url); if(!target.pathname.toLowerCase().endsWith('.json')) target.pathname=target.pathname.replace(/\/+$/,'')+'/authenticator-backup.json';
     const auth=btoa(String.fromCharCode(...encoder.encode(source.username+':'+source.password))),headers={authorization:'Basic '+auth};
-    if(action==='backup'){headers['content-type']='application/json';const response=await remoteFetch(target.href,{method:'PUT',headers,body:JSON.stringify(blob),redirect:'manual'});if(!response.ok)throw new Error(`WebDAV 上传失败（HTTP ${response.status}）。`);return {ok:true}}
-    const response=await remoteFetch(target.href,{headers,redirect:'manual'});if(!response.ok)throw new Error(`WebDAV 下载失败（HTTP ${response.status}）。`);return {blob:await readBackupJson(response,'WebDAV')};
+    if(action==='backup'){
+      const payload=JSON.stringify(blob),staging=new URL(target.href);staging.pathname=staging.pathname.replace(/\.json$/i,'.tmp.json');
+      const upload=await remoteFetch(staging.href,{method:'PUT',headers:{...headers,'content-type':'application/json'},body:payload,redirect:'manual'});
+      if(!upload.ok)throw new Error(`WebDAV 临时备份上传失败（HTTP ${upload.status}）；旧备份未修改。`);
+      const staged=await remoteFetch(staging.href,{headers,redirect:'manual'});
+      if(!staged.ok)throw new Error(`临时备份已上传，但回读失败（HTTP ${staged.status}）；旧备份未修改，临时文件保留于 ${staging.pathname}。`);
+      const stagedJson=await readBackupJson(staged,'WebDAV 临时备份');
+      if(JSON.stringify(stagedJson)!==payload)throw new Error(`临时备份回读校验不一致；旧备份未修改，临时文件保留于 ${staging.pathname}。`);
+      let moved;try{moved=await remoteFetch(staging.href,{method:'MOVE',headers:{...headers,destination:target.href,overwrite:'T'},redirect:'manual'})}catch(error){throw new Error(`临时备份已验证，但 MOVE 请求中断，最终状态不确定。请检查远端目标及临时文件 ${staging.pathname}；不要据此判断旧文件未变。`)}
+      if(!moved.ok){if(moved.status===403||moved.status===405||moved.status===501){const fallback=await remoteFetch(target.href,{method:'PUT',headers:{...headers,'content-type':'application/json'},body:payload,redirect:'manual'});if(!fallback.ok)throw new Error(`服务器不支持 MOVE，降级 PUT 失败（HTTP ${fallback.status}）；已验证的临时备份保留在 ${staging.pathname}，正式文件状态可能不完整。`);const checkedResponse=await remoteFetch(target.href,{headers,redirect:'manual'});if(!checkedResponse.ok)throw new Error(`降级 PUT 已返回成功但正式文件回读失败（HTTP ${checkedResponse.status}）；临时备份保留在 ${staging.pathname}。`);if(JSON.stringify(await readBackupJson(checkedResponse,'WebDAV 降级 PUT'))!==payload)throw new Error(`降级 PUT 后正式文件校验不一致；临时备份保留在 ${staging.pathname}。`);try{await remoteFetch(staging.href,{method:'DELETE',headers,redirect:'manual'})}catch{}return{ok:true,warning:'服务器不支持 MOVE，已在验证临时文件后降级为直接 PUT；正式文件已回读校验。'}}throw new Error(`临时备份已验证，但 MOVE 失败（HTTP ${moved.status}）；最终状态不确定，请检查远端目标及临时文件 ${staging.pathname}。`)}
+      const final=await remoteFetch(target.href,{headers,redirect:'manual'});
+      if(!final.ok)throw new Error(`MOVE 已返回成功，但最终备份回读失败（HTTP ${final.status}）；请检查远端文件。`);
+      if(JSON.stringify(await readBackupJson(final,'WebDAV 最终备份'))!==payload)throw new Error('MOVE 后最终备份内容校验失败；请检查远端文件。');
+      return {ok:true};
+    }
+    const staging=new URL(target.href);staging.pathname=staging.pathname.replace(/\.json$/i,'.tmp.json');let restoredBlob,primaryError=null;try{const response=await remoteFetch(target.href,{headers,redirect:'manual'});if(!response.ok)throw new Error(`WebDAV 下载失败（HTTP ${response.status}）。`);restoredBlob=await readBackupJson(response,'WebDAV')}catch(error){primaryError=error}let stagingBlob=null;try{const staged=await remoteFetch(staging.href,{headers,redirect:'manual'});if(staged.ok)stagingBlob=await readBackupJson(staged,'WebDAV 临时备份')}catch{}if(!restoredBlob){if(!stagingBlob)throw primaryError||new Error('WebDAV 没有可恢复的备份。');return{blob:stagingBlob,recoveredFromStaging:true}}return{blob:restoredBlob,...(stagingBlob?{fallbackBlob:stagingBlob}:{})};
   }
   if(source.type==='s3'||source.type==='r2') return action==='backup'?(await signedS3Request(source,'PUT',blob),{ok:true}):{blob:await signedS3Request(source,'GET',null)};
   const api=`https://api.telegram.org/bot${source.botToken}`;
