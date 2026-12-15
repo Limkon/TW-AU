@@ -40,16 +40,65 @@ test('storage source validation rejects non-HTTPS endpoints', () => {
   assert.match(validateStorageSource(source, isPublicHttps), /HTTPS/);
 });
 
-test('WebDAV test, backup and restore use the configured public HTTPS URL', async t => {
-  const originalFetch=globalThis.fetch;t.after(()=>{globalThis.fetch=originalFetch});const calls=[];
-  globalThis.fetch=async(url,init)=>{calls.push({url:String(url),init});if(init.method==='HEAD')return new Response(null,{status:404});if(init.method==='PUT')return new Response(null,{status:201});return Response.json(blob)};
+test('WebDAV overwrites one fixed staging file, verifies it, then replaces the backup with MOVE', async t => {
+  const originalFetch=globalThis.fetch;t.after(()=>{globalThis.fetch=originalFetch});const calls=[],files=new Map([['https://dav.example.com/backups/authenticator-backup.json',JSON.stringify({format:'older'})],['https://dav.example.com/backups/authenticator-backup.tmp.json','stale partial temp']]);
+  globalThis.fetch=async(url,init={})=>{const key=String(url);calls.push({url:key,init});if(init.method==='HEAD')return files.has(key)?new Response(null,{status:200}):new Response(null,{status:404});if(init.method==='PUT'){ files.set(key,String(init.body));return new Response(null,{status:201})}if(init.method==='GET'||!init.method){if(!files.has(key))return new Response(null,{status:404});return new Response(files.get(key),{status:200})}if(init.method==='MOVE'){const destination=init.headers.destination;if(!files.has(key))return new Response(null,{status:404});files.set(destination,files.get(key));files.delete(key);return new Response(null,{status:201})}return new Response(null,{status:405})};
   const source={id:'dav',name:'DAV',type:'webdav',url:'https://dav.example.com/backups/',username:'user',password:'password'};
   assert.deepEqual(await testStorageSource(source,isPublicHttps),{ok:true});
   assert.deepEqual(await transferStorageSource(source,'backup',blob,isPublicHttps),{ok:true});
   assert.deepEqual((await transferStorageSource(source,'restore',null,isPublicHttps)).blob,blob);
-  assert.equal(calls[0].init.redirect,'manual');
+  const target='https://dav.example.com/backups/authenticator-backup.json';assert.equal(files.get(target),JSON.stringify(blob));
+  assert.ok(calls.some(c=>c.init.method==='PUT'&&new URL(c.url).pathname.endsWith('/authenticator-backup.tmp.json')));assert.equal(files.size,1);
+  assert.ok(calls.some(c=>c.init.method==='MOVE'&&c.init.headers.destination===target));
   assert.match(calls[0].url,/backups\/authenticator-backup\.json$/);
   assert.match(calls[0].init.headers.authorization,/^Basic /);
+});
+
+test('WebDAV MOVE timeout is treated as ambiguous and does not issue a fallback PUT', async t => {
+  const originalFetch=globalThis.fetch;t.after(()=>{globalThis.fetch=originalFetch});const target='https://dav.example.com/backup.json',stage='https://dav.example.com/backup.tmp.json',old=JSON.stringify({format:'old'}),files=new Map([[target,old]]),calls=[];
+  globalThis.fetch=async(url,init={})=>{const key=String(url);calls.push({key,init});if(init.method==='PUT'){files.set(key,String(init.body));return new Response(null,{status:201})}if(init.method==='GET'||!init.method)return files.has(key)?new Response(files.get(key),{status:200}):new Response(null,{status:404});if(init.method==='MOVE')throw new Error('socket reset');return new Response(null,{status:405})};
+  const source={id:'dav',name:'DAV',type:'webdav',url:target,username:'user',password:'password'};
+  await assert.rejects(transferStorageSource(source,'backup',blob,isPublicHttps),/MOVE 请求中断/);
+  assert.equal(files.get(target),old);assert.ok(files.has(stage));assert.equal(calls.some(c=>c.key===target&&c.init.method==='PUT'),false);
+});
+
+test('WebDAV MOVE unsupported falls back to direct PUT only after staging verification', async t => {
+  const originalFetch=globalThis.fetch;t.after(()=>{globalThis.fetch=originalFetch});const target='https://dav.example.com/backup.json',old=JSON.stringify({format:'old'}),files=new Map([[target,old]]);
+  globalThis.fetch=async(url,init={})=>{const key=String(url);if(init.method==='PUT'){files.set(key,String(init.body));return new Response(null,{status:201})}if(init.method==='GET'||!init.method)return files.has(key)?new Response(files.get(key),{status:200}):new Response(null,{status:404});if(init.method==='HEAD')return files.has(key)?new Response(null,{status:200}):new Response(null,{status:404});if(init.method==='MOVE')return new Response(null,{status:405});if(init.method==='DELETE'){files.delete(key);return new Response(null,{status:204})}return new Response(null,{status:405})};
+  const source={id:'dav',name:'DAV',type:'webdav',url:target,username:'user',password:'password'};
+  const result=await transferStorageSource(source,'backup',blob,isPublicHttps);
+  assert.match(result.warning,/降级为直接 PUT/);assert.equal(files.get(target),JSON.stringify(blob));assert.equal(files.size,1);
+});
+
+test('WebDAV upload interruption leaves the old backup untouched', async t => {
+  const originalFetch=globalThis.fetch;t.after(()=>{globalThis.fetch=originalFetch});const target='https://dav.example.com/backup.json',old=JSON.stringify({format:'old'}),files=new Map([[target,old]]);
+  globalThis.fetch=async(url,init)=>{if(init.method==='PUT')return new Response(null,{status:500});return new Response(files.get(String(url))||'',{status:files.has(String(url))?200:404})};
+  const source={id:'dav',name:'DAV',type:'webdav',url:target,username:'user',password:'password'};
+  await assert.rejects(transferStorageSource(source,'backup',blob,isPublicHttps),/临时备份上传失败/);
+  assert.equal(files.get(target),old);
+});
+
+test('a failed fallback PUT leaves the verified staging file usable for recovery', async t => {
+  const originalFetch=globalThis.fetch;t.after(()=>{globalThis.fetch=originalFetch});const target='https://dav.example.com/backup.json',stage='https://dav.example.com/backup.tmp.json',files=new Map([[target,JSON.stringify({format:'old'})]]);
+  globalThis.fetch=async(url,init={})=>{const key=String(url);if(init.method==='PUT'){if(key===stage){files.set(stage,JSON.stringify(blob));return new Response(null,{status:201})}files.set(target,'{"format":');return new Response(null,{status:500})}if(init.method==='MOVE')return new Response(null,{status:405});if(init.method==='GET'||!init.method)return files.has(key)?new Response(files.get(key),{status:200}):new Response(null,{status:404});if(init.method==='DELETE'){files.delete(key);return new Response(null,{status:204})}return new Response(null,{status:405})};
+  const source={id:'dav',name:'DAV',type:'webdav',url:target,username:'user',password:'password'};
+  await assert.rejects(transferStorageSource(source,'backup',blob,isPublicHttps),/降级 PUT 失败/);
+  const restored=await transferStorageSource(source,'restore',null,isPublicHttps);assert.deepEqual(restored.blob,blob);assert.equal(restored.recoveredFromStaging,true);
+});
+
+test('WebDAV restore exposes the staged copy when the main JSON is readable but corrupt', async t => {
+  const originalFetch=globalThis.fetch;t.after(()=>{globalThis.fetch=originalFetch});const target='https://dav.example.com/backup.json',stage='https://dav.example.com/backup.tmp.json',damaged={format:'tw-au-backup-v1',kdf:'PBKDF2-SHA-256',iterations:200000,salt:'bad',iv:'bad',data:'bad'};
+  globalThis.fetch=async(url)=>{const key=String(url);if(key===target)return Response.json(damaged);if(key===stage)return Response.json(blob);return new Response(null,{status:404})};
+  const source={id:'dav',name:'DAV',type:'webdav',url:target,username:'user',password:'password'};
+  const result=await transferStorageSource(source,'restore',null,isPublicHttps);assert.deepEqual(result.blob,damaged);assert.deepEqual(result.fallbackBlob,blob);
+});
+
+test('WebDAV refuses promotion when the staged object is truncated on readback', async t => {
+  const originalFetch=globalThis.fetch;t.after(()=>{globalThis.fetch=originalFetch});const target='https://dav.example.com/backup.json',old=JSON.stringify({format:'old'}),files=new Map([[target,old]]),calls=[];
+  globalThis.fetch=async(url,init={})=>{const key=String(url);calls.push({key,init});if(init.method==='PUT'){files.set(key,String(init.body));return new Response(null,{status:201})}if(init.method==='GET'||!init.method){if(key!==target)return new Response('{"format":', {status:200});return new Response(files.get(target),{status:200})}return new Response(null,{status:405})};
+  const source={id:'dav',name:'DAV',type:'webdav',url:target,username:'user',password:'password'};
+  await assert.rejects(transferStorageSource(source,'backup',blob,isPublicHttps),/不是有效 JSON/);
+  assert.equal(files.get(target),old);assert.equal(calls.some(c=>c.init.method==='MOVE'),false);
 });
 
 test('S3 HEAD not-found is accepted and GET parses JSON content', async t => {
